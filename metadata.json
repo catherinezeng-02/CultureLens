@@ -1,0 +1,6 @@
+{
+  "name": "CultureLens",
+  "description": "AI-powered Cross-cultural Communication & Creative Intelligence Workspace integrating audience research, cultural mapping, trend transferability, creative studio, and evidence-based validation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
