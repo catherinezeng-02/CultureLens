@@ -78,6 +78,8 @@ export function Step3CulturalTrendBridge() {
   const [loadingModule, setLoadingModule] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const matrixRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const lastRetryRef = useRef<(() => void) | null>(null);
 
   if (!activeProject) {
     return (
@@ -129,21 +131,21 @@ export function Step3CulturalTrendBridge() {
 
   const handleDeconstructSubject = async () => {
     setAiError(null);
+    lastRetryRef.current = handleDeconstructSubject;
     if (mode === 'demo') {
-      if (activeProject.isDemo && matrixElements.length > 0) {
-        showToast(t(lang, '已展示演示项目的文化传播机会矩阵。', 'Showing preset demo matrix.'), 'info');
-        return;
-      }
       setAiError(
         t(
           lang,
-          'Demo Mode 下无法为新主题生成虚构文化解构，请切换至 Live AI Mode 执行实时解构，或点击「新增元素」手动添加节点。',
-          'Switch to Live AI Mode to deconstruct new subjects dynamically, or add elements manually.'
+          '当前处于 Demo 示例查看模式。如需为当前项目实时解构传播主体元素，请切换至 Live AI Mode，或点击「新增元素」手动添加。',
+          'Demo Mode is for viewing example projects. Switch to Live AI Mode to deconstruct subjects dynamically.'
         )
       );
       return;
     }
 
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoadingModule('mapping');
     try {
       const res = await invokeAiModule<{ elements: any[] }>(
@@ -160,7 +162,7 @@ export function Step3CulturalTrendBridge() {
             .filter((s) => s.reviewStatus === 'included')
             .map((s) => ({ id: s.id, title: s.title, content: s.content })),
         },
-        { lang, mode }
+        { lang, mode, signal: controller.signal }
       );
       const now = new Date().toISOString();
       const added: CulturalElement[] = (res.elements || []).map((el, idx) => ({
@@ -200,7 +202,7 @@ export function Step3CulturalTrendBridge() {
       if (added[0]) setSelectedElementId(added[0].id);
       showToast(t(lang, `已解构 ${added.length} 个文化传播元素`, `Deconstructed ${added.length} elements`), 'success');
     } catch (err: any) {
-      setAiError(err.message);
+      if (err?.name !== 'AbortError') setAiError(err.message);
     } finally {
       setLoadingModule(null);
     }
@@ -322,20 +324,20 @@ export function Step3CulturalTrendBridge() {
 
   const handleDeconstructTrend = async (tc: TrendCase) => {
     setAiError(null);
+    lastRetryRef.current = () => handleDeconstructTrend(tc);
     if (mode === 'demo') {
-      if (tc.mechanism) {
-        showToast(t(lang, '已展示演示案例机制解构。', 'Showing preset demo mechanism.'), 'info');
-        return;
-      }
       setAiError(
         t(
           lang,
-          'Demo Mode 下无法对新增热点案例运行实时机制拆解，请切换至 Live AI Mode 执行 10 维度解构与跨市场迁移评估。',
-          'Switch to Live AI Mode to deconstruct newly added trend cases across target markets.'
+          '当前处于 Demo 示例查看模式。如需对热点案例执行实时 10 维度机制解构与跨市场迁移分析，请切换至 Live AI Mode。',
+          'Demo Mode is for viewing example projects. Switch to Live AI Mode to deconstruct trend cases dynamically.'
         )
       );
       return;
     }
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoadingModule(`trend-${tc.id}`);
     try {
       const res = await invokeAiModule<{ mechanism: TrendCase['mechanism']; transferAnalyses: TrendCase['transferAnalyses'] }>(
@@ -346,7 +348,7 @@ export function Step3CulturalTrendBridge() {
           targetMarkets: activeProject.markets,
           audienceInsights: activeProject.audienceInsights,
         },
-        { lang, mode }
+        { lang, mode, signal: controller.signal }
       );
       updateProject(
         activeProject.id,
@@ -362,7 +364,7 @@ export function Step3CulturalTrendBridge() {
       );
       showToast(t(lang, '热点机制与跨市场迁移分析完成', 'Trend mechanism & transferability analyzed'), 'success');
     } catch (err: any) {
-      setAiError(err.message);
+      if (err?.name !== 'AbortError') setAiError(err.message);
     } finally {
       setLoadingModule(null);
     }
@@ -401,21 +403,21 @@ export function Step3CulturalTrendBridge() {
   // Opportunity Matching
   const handleMatchOpportunities = async () => {
     setAiError(null);
+    lastRetryRef.current = handleMatchOpportunities;
     if (mode === 'demo') {
-      if (activeProject.isDemo && activeProject.opportunities.length > 0) {
-        showToast(t(lang, '已展示演示项目的传播机会匹配结果。', 'Showing preset demo opportunities.'), 'info');
-        return;
-      }
       setAiError(
         t(
           lang,
-          '请切换至 Live AI Mode，根据您的主体元素、受众洞察与热点机制动态匹配传播机会。',
-          'Switch to Live AI Mode to dynamically match elements, insights, and trend mechanisms.'
+          '当前处于 Demo 示例查看模式。请切换至 Live AI Mode，根据当前项目的主体元素、受众洞察与热点机制动态匹配传播机会。',
+          'Demo Mode is for viewing example projects. Switch to Live AI Mode to dynamically match opportunities.'
         )
       );
       return;
     }
 
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoadingModule('matching');
     try {
       const targetMarketIds =
@@ -430,7 +432,7 @@ export function Step3CulturalTrendBridge() {
           audienceInsights: activeProject.audienceInsights,
           trendCases: activeProject.trendCases,
         },
-        { lang, mode }
+        { lang, mode, signal: controller.signal }
       );
       const now = new Date().toISOString();
       const matched: Opportunity[] = (res.opportunities || []).map((o, idx) => ({
@@ -461,7 +463,7 @@ export function Step3CulturalTrendBridge() {
       markStepCompleted(activeProject.id, 'step3');
       showToast(t(lang, `已匹配 ${matched.length} 个潜在传播机会`, `Matched ${matched.length} opportunities`), 'success');
     } catch (err: any) {
-      setAiError(err.message);
+      if (err?.name !== 'AbortError') setAiError(err.message);
     } finally {
       setLoadingModule(null);
     }
@@ -553,10 +555,12 @@ export function Step3CulturalTrendBridge() {
       <AiActionErrorBanner
         error={aiError}
         lang={lang}
-        onSwitchToDemo={() => {
-          setMode('demo');
+        isDemoMode={mode === 'demo'}
+        onSwitchToLive={() => {
+          setMode('live');
           setAiError(null);
         }}
+        onRetry={() => lastRetryRef.current?.()}
         onDismiss={() => setAiError(null)}
       />
 
@@ -610,6 +614,15 @@ export function Step3CulturalTrendBridge() {
             </div>
 
             <div className="flex items-center gap-2">
+              {loadingModule === 'mapping' && (
+                <button
+                  type="button"
+                  onClick={() => abortRef.current?.abort()}
+                  className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  {t(lang, '取消', 'Cancel')}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowAddElement((v) => !v)}
@@ -1271,15 +1284,26 @@ export function Step3CulturalTrendBridge() {
                 'Subject Element × Audience Insight × Transferable Mechanism = Communication Opportunity'
               )}
             </div>
-            <button
-              type="button"
-              disabled={loadingModule === 'matching'}
-              onClick={handleMatchOpportunities}
-              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-700 whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
-            >
-              {loadingModule === 'matching' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-              {t(lang, '匹配潜在传播机会', 'Match Opportunities')}
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {loadingModule === 'matching' && (
+                <button
+                  type="button"
+                  onClick={() => abortRef.current?.abort()}
+                  className="rounded-md border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  {t(lang, '取消', 'Cancel')}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={loadingModule === 'matching'}
+                onClick={handleMatchOpportunities}
+                className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-700 whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+              >
+                {loadingModule === 'matching' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                {t(lang, '匹配潜在传播机会', 'Match Opportunities')}
+              </button>
+            </div>
           </div>
 
           {visibleOpportunities.length === 0 ? (

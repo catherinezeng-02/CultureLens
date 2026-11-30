@@ -76,18 +76,11 @@ export function Step5CreativeValidation() {
     setAiError(null);
 
     if (mode === 'demo') {
-      if (concept.isDemo && latestValidation) {
-        showToast(
-          t(lang, '当前为 Demo Mode：展示基于预置研究证据的模拟 9 维度验证报告。', 'Showing simulated Demo validation report.'),
-          'info'
-        );
-        return;
-      }
       setAiError(
         t(
           lang,
-          '当前处于 Demo Mode：为避免对您新建的创意给出虚假固定评估，请切换至 Live AI Mode，系统将调用项目 Brief、受众洞察、矩阵与热点分析进行真实交叉验证。',
-          'Demo Mode active: switch to Live AI Mode to validate your custom creative concept against your project evidence.'
+          '当前处于 Demo 示例查看模式。如需基于您的研究证据对创意方案执行实时 9 维度交叉验证，请切换至 Live AI Mode。',
+          'Demo Mode is for viewing example projects. Switch to Live AI Mode to validate your creative concept.'
         )
       );
       return;
@@ -246,10 +239,12 @@ export function Step5CreativeValidation() {
       <AiActionErrorBanner
         error={aiError}
         lang={lang}
-        onSwitchToDemo={() => {
-          setMode('demo');
+        isDemoMode={mode === 'demo'}
+        onSwitchToLive={() => {
+          setMode('live');
           setAiError(null);
         }}
+        onRetry={handleRunValidation}
         onDismiss={() => setAiError(null)}
       />
 

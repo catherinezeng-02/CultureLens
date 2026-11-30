@@ -78,9 +78,12 @@ export function FinalReportView() {
   const handleGenerateExecutiveNote = async () => {
     setAiError(null);
     if (mode === 'demo') {
-      showToast(
-        t(lang, 'Demo Mode 下已保留默认演示报告摘要；切换 Live AI Mode 可实时汇总当前编辑内容。', 'Showing preset summary in Demo Mode.'),
-        'info'
+      setAiError(
+        t(
+          lang,
+          '当前处于 Demo 示例查看模式。如需实时汇总当前编辑内容生成执行摘要，请切换至 Live AI Mode。',
+          'Demo Mode is for viewing example projects. Switch to Live AI Mode to generate a live executive summary.'
+        )
       );
       return;
     }
@@ -291,10 +294,12 @@ export function FinalReportView() {
       <AiActionErrorBanner
         error={aiError}
         lang={lang}
-        onSwitchToDemo={() => {
-          setMode('demo');
+        isDemoMode={mode === 'demo'}
+        onSwitchToLive={() => {
+          setMode('live');
           setAiError(null);
         }}
+        onRetry={handleGenerateExecutiveNote}
         onDismiss={() => setAiError(null)}
       />
 

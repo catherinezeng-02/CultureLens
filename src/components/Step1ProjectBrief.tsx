@@ -27,11 +27,7 @@ import {
   ProjectContext,
   ResearchTask,
 } from '../types';
-import {
-  buildDemoTemplateContext,
-  buildDemoTemplateTasks,
-  invokeAiModule,
-} from '../services/aiService';
+import { invokeAiModule } from '../services/aiService';
 import {
   AiActionErrorBanner,
   DemoDataTag,
@@ -58,6 +54,7 @@ export function Step1ProjectBrief() {
   const [platformConfigMarketId, setPlatformConfigMarketId] = useState<string>('');
   const [loadingContext, setLoadingContext] = useState(false);
   const [loadingTasks, setLoadingTasks] = useState(false);
+  const [lastAiAction, setLastAiAction] = useState<'context' | 'tasks' | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [activeContextTab, setActiveContextTab] = useState<'overview' | 'markets' | 'boundaries'>('overview');
   const [addingTaskOpen, setAddingTaskOpen] = useState(false);
@@ -234,24 +231,15 @@ export function Step1ProjectBrief() {
       return;
     }
     setAiError(null);
+    setLastAiAction('context');
 
     if (mode === 'demo') {
-      if (activeProject.isDemo && activeProject.context) {
-        showToast(
-          t(lang, '当前为预置 Demo 项目，已展示完整模拟项目背景。', 'Showing preset demo context.'),
-          'info'
-        );
-        return;
-      }
-      const scaffold = buildDemoTemplateContext(activeProject, lang);
-      updateProject(activeProject.id, (prev) => ({
-        ...prev,
-        context: scaffold,
-        staleModules: { ...prev.staleModules, context: false },
-      }));
-      showToast(
-        t(lang, '已生成 Demo 模板结构草稿（实时深度推演请切换至 Live AI）。', 'Generated Demo template scaffold.'),
-        'info'
+      setAiError(
+        t(
+          lang,
+          '当前处于 Demo 示例查看模式。如需根据您的输入动态生成项目背景分析，请切换至 Live AI Mode。',
+          'Demo Mode is for viewing example projects. Switch to Live AI Mode to generate dynamic project context.'
+        )
       );
       return;
     }
@@ -302,18 +290,15 @@ export function Step1ProjectBrief() {
 
   const handleGenerateResearchPlan = async () => {
     setAiError(null);
+    setLastAiAction('tasks');
     if (mode === 'demo') {
-      if (activeProject.isDemo && activeProject.researchTasks.length > 0) {
-        showToast(t(lang, '当前 Demo 项目已包含完整推荐研究任务。', 'Preset demo research tasks ready.'), 'info');
-        return;
-      }
-      const tplTasks = buildDemoTemplateTasks(activeProject, lang);
-      updateProject(activeProject.id, (prev) => ({
-        ...prev,
-        researchTasks: tplTasks,
-        staleModules: { ...prev.staleModules, researchPlan: false },
-      }));
-      showToast(t(lang, '已生成研究任务模板框架', 'Generated template research tasks'), 'info');
+      setAiError(
+        t(
+          lang,
+          '当前处于 Demo 示例查看模式。如需为当前项目动态规划分市场研究任务与检索词，请切换至 Live AI Mode。',
+          'Demo Mode is for viewing example projects. Switch to Live AI Mode to generate a custom research plan.'
+        )
+      );
       return;
     }
 
@@ -467,9 +452,14 @@ export function Step1ProjectBrief() {
       <AiActionErrorBanner
         error={aiError}
         lang={lang}
-        onSwitchToDemo={() => {
-          setMode('demo');
+        isDemoMode={mode === 'demo'}
+        onSwitchToLive={() => {
+          setMode('live');
           setAiError(null);
+        }}
+        onRetry={() => {
+          if (lastAiAction === 'tasks') handleGenerateResearchPlan();
+          else handleGenerateContext();
         }}
         onDismiss={() => setAiError(null)}
       />
@@ -1270,6 +1260,15 @@ export function Step1ProjectBrief() {
               >
                 <CheckCheck className="h-3.5 w-3.5" />
                 {t(lang, '接受全部推荐任务', 'Accept All Recommended')}
+              </button>
+            )}
+            {loadingTasks && (
+              <button
+                type="button"
+                onClick={() => abortRef.current?.abort()}
+                className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                {t(lang, '取消', 'Cancel')}
               </button>
             )}
             <button

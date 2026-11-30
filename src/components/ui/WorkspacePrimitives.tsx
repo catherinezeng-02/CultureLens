@@ -172,12 +172,16 @@ export function EmptyState({
 export function AiActionErrorBanner({
   error,
   lang,
-  onSwitchToDemo,
+  onRetry,
+  onSwitchToLive,
+  isDemoMode,
   onDismiss,
 }: {
   error: string | null;
   lang: Language;
-  onSwitchToDemo?: () => void;
+  onRetry?: () => void;
+  onSwitchToLive?: () => void;
+  isDemoMode?: boolean;
   onDismiss: () => void;
 }) {
   if (!error) return null;
@@ -185,16 +189,35 @@ export function AiActionErrorBanner({
     <div className="flex flex-col gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex items-start gap-2.5">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-        <p className="leading-relaxed">{error}</p>
+        <div className="space-y-1">
+          <p className="leading-relaxed">{error}</p>
+          <p className="text-xs text-rose-700">
+            {t(
+              lang,
+              '您的既有输入和研究内容已保留。请检查服务端 GEMINI_API_KEY 配置、网络或额度后重试。',
+              'Your inputs remain preserved. Verify GEMINI_API_KEY, network, or quota and retry.'
+            )}
+          </p>
+        </div>
       </div>
       <div className="flex items-center gap-2 shrink-0">
-        {onSwitchToDemo && (
+        {isDemoMode && onSwitchToLive && (
           <button
             type="button"
-            onClick={onSwitchToDemo}
-            className="rounded-md border border-rose-300 bg-white px-3 py-1.5 text-xs font-medium text-rose-800 hover:bg-rose-100 whitespace-nowrap cursor-pointer"
+            onClick={onSwitchToLive}
+            className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 whitespace-nowrap cursor-pointer"
           >
-            {t(lang, '切换至 Demo Mode', 'Switch to Demo Mode')}
+            {t(lang, '切换至 Live AI Mode', 'Switch to Live AI')}
+          </button>
+        )}
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-3 py-1.5 text-xs font-medium text-rose-800 hover:bg-rose-100 whitespace-nowrap cursor-pointer"
+          >
+            <RefreshCw className="h-3 w-3" />
+            {t(lang, '重试', 'Retry')}
           </button>
         )}
         <button

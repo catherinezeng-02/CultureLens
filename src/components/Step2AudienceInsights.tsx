@@ -8,12 +8,15 @@ import {
   ChevronUp,
   ExternalLink,
   FolderPlus,
+  Globe,
+  Info,
   Loader2,
   PauseCircle,
   Plus,
   Sparkles,
   Trash2,
   Upload,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useCultureLens } from '../store/useCultureLensStore';
@@ -57,8 +60,11 @@ export function Step2AudienceInsights() {
   const [expandedInsightIds, setExpandedInsightIds] = useState<Record<string, boolean>>({});
   const [editingInsightId, setEditingInsightId] = useState<string | null>(null);
   const [screeningId, setScreeningId] = useState<string | null>(null);
+  const [searchingWeb, setSearchingWeb] = useState(false);
   const [loadingInsights, setLoadingInsights] = useState(false);
   const [fetchingUrl, setFetchingUrl] = useState(false);
+  const [platformAccessNotice, setPlatformAccessNotice] = useState<string | null>(null);
+  const [lastAiAction, setLastAiAction] = useState<'search' | 'insights' | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -257,14 +263,128 @@ export function Step2AudienceInsights() {
     }
   };
 
+  const handleWebSearchSources = async () => {
+    setAiError(null);
+    setLastAiAction('search');
+    if (mode === 'demo') {
+      setAiError(
+        t(
+          lang,
+          '当前处于 Demo 示例查看模式。如需使用 Google Search 联网检索真实研究资料，请切换至 Live AI Mode。',
+          'Demo Mode is for viewing example projects. Switch to Live AI Mode to run live Google Search grounding.'
+        )
+      );
+      return;
+    }
+
+    const tasksToSearch =
+      acceptedTasks.length > 0 ? acceptedTasks : activeProject.researchTasks;
+
+    if (tasksToSearch.length === 0 && !activeProject.theme.trim()) {
+      setAiError(
+        t(
+          lang,
+          '请先在 STEP 1 填写传播主题或生成研究任务后再进行联网检索。',
+          'Please set a project theme or research tasks in Step 1 first.'
+        )
+      );
+      return;
+    }
+
+    const targetMarkets =
+      activeMarketId === 'all'
+        ? activeProject.markets
+        : activeProject.markets.filter((m) => m.id === activeMarketId);
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setSearchingWeb(true);
+
+    try {
+      const res = await invokeAiModule<{ sources: any[]; platformAccessNotice?: string }>(
+        'searchResearchSources',
+        {
+          theme: activeProject.theme || activeProject.name,
+          tasks: tasksToSearch,
+          targetMarkets: targetMarkets.length > 0 ? targetMarkets : activeProject.markets,
+        },
+        { lang, mode, signal: controller.signal }
+      );
+
+      const existingUrls = new Set(
+        activeProject.researchSources.map((s) => s.url).filter(Boolean)
+      );
+      const now = new Date().toISOString();
+      const retrieved: ResearchSource[] = (res.sources || [])
+        .filter((s) => s.url && !existingUrls.has(s.url))
+        .map((s, idx) => ({
+          id: `src-web-${Date.now()}-${idx}`,
+          projectId: activeProject.id,
+          title: s.title || s.url,
+          platform: s.platform || 'Web',
+          url: s.url,
+          authorOrOrg: s.authorOrOrg || 'Web Source',
+          publishedAt: s.publishedAt || now.slice(0, 10),
+          importedAt: now,
+          marketId: s.marketId || targetMarkets[0]?.id || activeProject.markets[0]?.id || 'us',
+          language: s.language || 'Multi',
+          sourceType:
+            s.sourceType === 'news_article' || s.sourceType === 'social_comments'
+              ? s.sourceType
+              : 'web_link',
+          content: s.content || '',
+          taskId: s.taskId || tasksToSearch[0]?.id || '',
+          relevanceNote: s.relevanceNote || '',
+          limitations: s.limitations || t(lang, '来自公开网页检索，请打开原链接核实完整上下文。', 'Public web grounding result; verify full context via link.'),
+          reviewStatus: 'candidate',
+          userNotes: '',
+          isDemo: false,
+        }));
+
+      if (retrieved.length > 0) {
+        updateProject(activeProject.id, (prev) => ({
+          ...prev,
+          researchSources: [...retrieved, ...prev.researchSources],
+        }));
+      }
+
+      if (res.platformAccessNotice) {
+        setPlatformAccessNotice(res.platformAccessNotice);
+      }
+      setSubView('library');
+      setSourceFilter('all');
+
+      showToast(
+        retrieved.length > 0
+          ? t(
+              lang,
+              `已通过 Google Search 检索到 ${retrieved.length} 条真实公开来源，请筛选并纳入正式证据库。`,
+              `Retrieved ${retrieved.length} real web sources via Google Search. Review and include them.`
+            )
+          : t(
+              lang,
+              '未发现新增公开链接（已有链接已去重），如有封闭平台内容请手动导入。',
+              'No new unique public links returned; import closed-platform comments manually.'
+            ),
+        retrieved.length > 0 ? 'success' : 'info'
+      );
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') setAiError(err.message);
+    } finally {
+      setSearchingWeb(false);
+    }
+  };
+
   const handleGenerateInsights = async () => {
     setAiError(null);
+    setLastAiAction('insights');
     if (includedSources.length === 0) {
       setAiError(
         t(
           lang,
-          '正式证据库中暂无「已纳入研究」的资料。请先在 Research Library 导入并纳入至少一份资料后再生成洞察，以避免脱离证据的主观臆断。',
-          'No included sources in the Evidence Library yet. Include at least one source before generating Audience Insights.'
+          '正式证据库中暂无「已纳入研究」的资料。请先在 Research Library 联网检索或导入资料并点击「纳入」后再生成洞察，以避免脱离证据的主观臆断。',
+          'No included sources in the Evidence Library yet. Retrieve or import and include at least one source before generating Audience Insights.'
         )
       );
       setSubView('library');
@@ -272,15 +392,11 @@ export function Step2AudienceInsights() {
     }
 
     if (mode === 'demo') {
-      if (activeProject.isDemo && activeProject.audienceInsights.length > 0) {
-        showToast(t(lang, '已展示深圳机器人项目的完整模拟受众洞察。', 'Showing preset demo insights.'), 'info');
-        return;
-      }
       setAiError(
         t(
           lang,
-          '当前为 Demo Mode：为遵守“不得将固定演示数据伪装为新项目分析”原则，请切换至 Live AI Mode 基于您的真实证据库生成洞察。',
-          'Demo Mode active: switch to Live AI Mode to synthesize insights grounded in your project sources.'
+          '当前处于 Demo 示例查看模式。如需基于您当前的真实证据库动态生成受众洞察，请切换至 Live AI Mode。',
+          'Demo Mode is for viewing example projects. Switch to Live AI Mode to synthesize insights grounded in your project sources.'
         )
       );
       return;
@@ -412,8 +528,8 @@ export function Step2AudienceInsights() {
           'Curate traceable research evidence first, then synthesize market-specific audience insights grounded in included sources.'
         )}
         actions={
-          <div className="flex items-center gap-2">
-            {loadingInsights && (
+          <div className="flex flex-wrap items-center gap-2">
+            {(loadingInsights || searchingWeb) && (
               <button
                 type="button"
                 onClick={() => abortRef.current?.abort()}
@@ -424,7 +540,18 @@ export function Step2AudienceInsights() {
             )}
             <button
               type="button"
-              disabled={loadingInsights}
+              disabled={searchingWeb || loadingInsights}
+              onClick={handleWebSearchSources}
+              className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100 whitespace-nowrap disabled:opacity-60 cursor-pointer"
+            >
+              {searchingWeb ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Globe className="h-3.5 w-3.5" />}
+              {searchingWeb
+                ? t(lang, '联网检索中...', 'Searching Web...')
+                : t(lang, '联网检索真实资料', 'Live Web Search')}
+            </button>
+            <button
+              type="button"
+              disabled={loadingInsights || searchingWeb}
               onClick={handleGenerateInsights}
               className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-700 whitespace-nowrap disabled:opacity-60 cursor-pointer"
             >
@@ -459,9 +586,14 @@ export function Step2AudienceInsights() {
       <AiActionErrorBanner
         error={aiError}
         lang={lang}
-        onSwitchToDemo={() => {
-          setMode('demo');
+        isDemoMode={mode === 'demo'}
+        onSwitchToLive={() => {
+          setMode('live');
           setAiError(null);
+        }}
+        onRetry={() => {
+          if (lastAiAction === 'search') handleWebSearchSources();
+          else handleGenerateInsights();
         }}
         onDismiss={() => setAiError(null)}
       />
@@ -475,13 +607,24 @@ export function Step2AudienceInsights() {
               ({acceptedTasks.length})
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setNavSection('step1')}
-            className="text-xs font-medium text-indigo-600 hover:text-indigo-700 cursor-pointer"
-          >
-            {t(lang, '返回 Step 1 管理任务', 'Manage Tasks in Step 1')}
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              disabled={searchingWeb}
+              onClick={handleWebSearchSources}
+              className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 disabled:opacity-50 cursor-pointer"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              {t(lang, '按研究任务执行 Google Search 检索', 'Search via Google Grounding')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setNavSection('step1')}
+              className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+            >
+              {t(lang, '返回 Step 1 管理任务', 'Manage Tasks in Step 1')}
+            </button>
+          </div>
         </div>
 
         {acceptedTasks.length === 0 ? (
@@ -608,7 +751,7 @@ export function Step2AudienceInsights() {
               ))}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {activeProject.researchSources.some((s) => s.reviewStatus === 'candidate') && (
                 <button
                   type="button"
@@ -633,14 +776,39 @@ export function Step2AudienceInsights() {
               )}
               <button
                 type="button"
+                disabled={searchingWeb}
+                onClick={handleWebSearchSources}
+                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 whitespace-nowrap disabled:opacity-60 cursor-pointer"
+              >
+                {searchingWeb ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Globe className="h-3.5 w-3.5" />}
+                {t(lang, 'Google Search 检索资料', 'Web Search Sources')}
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowAddSource((v) => !v)}
                 className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 whitespace-nowrap cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
-                {t(lang, '导入研究资料', 'Import Source')}
+                {t(lang, '手动导入资料', 'Import Source')}
               </button>
             </div>
           </div>
+
+          {platformAccessNotice && (
+            <div className="flex items-start justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-900">
+              <div className="flex items-start gap-2">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <span>{platformAccessNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPlatformAccessNotice(null)}
+                className="text-amber-700 hover:text-amber-900 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Import Source Form */}
           {showAddSource && (
@@ -830,12 +998,34 @@ export function Step2AudienceInsights() {
                         </div>
 
                         <h3 className="mt-1.5 text-sm font-semibold text-slate-900">{src.title}</h3>
+                        {src.url && !src.isDemo && (
+                          <div className="mt-1 flex items-center gap-1.5 text-xs text-indigo-700">
+                            <a
+                              href={src.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 hover:underline truncate max-w-full"
+                            >
+                              <ExternalLink className="h-3 w-3 shrink-0" />
+                              <span className="truncate">{src.url}</span>
+                            </a>
+                          </div>
+                        )}
                         <p className="mt-1.5 text-xs leading-relaxed text-slate-700 whitespace-pre-line">
                           {src.content}
                         </p>
 
+                        {src.relevanceNote && (
+                          <div className="mt-2 text-xs text-slate-600">
+                            <span className="font-medium text-slate-700">
+                              {t(lang, '相关性判断：', 'Relevance: ')}
+                            </span>
+                            {src.relevanceNote}
+                          </div>
+                        )}
+
                         {src.limitations && (
-                          <div className="mt-2 text-xs text-slate-500">
+                          <div className="mt-1.5 text-xs text-slate-500">
                             <span className="font-medium text-slate-600">
                               {t(lang, '样本局限性：', 'Limitations: ')}
                             </span>

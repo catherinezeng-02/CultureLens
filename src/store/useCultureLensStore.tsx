@@ -20,6 +20,7 @@ interface PersistedWorkspace {
   lang: Language;
   mode: AppMode;
   lastSavedAt: string;
+  v2Initialized?: boolean;
 }
 
 interface StoreContextValue {
@@ -43,7 +44,8 @@ interface StoreContextValue {
   showToast: (message: string, type?: 'success' | 'info' | 'error') => void;
   clearToast: () => void;
 
-  createProject: (project: Project) => void;
+  createProject: (project: Project, targetSection?: NavSection) => void;
+  loadDemoProject: (demoId: string) => void;
   updateProject: (
     projectId: string,
     updater: (prev: Project) => Project,
@@ -64,21 +66,41 @@ function loadInitialWorkspace(): PersistedWorkspace {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as PersistedWorkspace;
-      if (Array.isArray(parsed.projects) && parsed.projects.length > 0) {
-        return parsed;
+      if (Array.isArray(parsed.projects)) {
+        // V2 migration: preserve all user-created projects; do not auto-load V1 demo projects on startup
+        if (!parsed.v2Initialized) {
+          const userProjects = parsed.projects.filter((p) => !p.isDemo);
+          const nextActive = userProjects.find((p) => p.id === parsed.activeProjectId) || userProjects[0];
+          return {
+            projects: userProjects,
+            activeProjectId: nextActive?.id || '',
+            activeMarketId: nextActive?.markets[0]?.id || 'all',
+            navSection: 'dashboard',
+            lang: parsed.lang || 'zh',
+            mode: 'live',
+            lastSavedAt: new Date().toISOString(),
+            v2Initialized: true,
+          };
+        }
+        return {
+          ...parsed,
+          mode: parsed.mode || 'live',
+          v2Initialized: true,
+        };
       }
     }
   } catch {
     // ignore corrupted local storage
   }
   return {
-    projects: DEMO_PROJECTS,
-    activeProjectId: DEMO_PROJECTS[0].id,
-    activeMarketId: DEMO_PROJECTS[0].markets[0]?.id || 'all',
+    projects: [],
+    activeProjectId: '',
+    activeMarketId: 'all',
     navSection: 'dashboard',
     lang: 'zh',
-    mode: 'demo',
+    mode: 'live',
     lastSavedAt: new Date().toISOString(),
+    v2Initialized: true,
   };
 }
 
@@ -107,7 +129,14 @@ export function CultureLensProvider({ children }: { children: React.ReactNode })
   }, []);
 
   const persistNow = useCallback(
-    (nextProjects: Project[], nextProjId: string, nextMktId: string, nextNav: NavSection, nextLang: Language, nextMode: AppMode) => {
+    (
+      nextProjects: Project[],
+      nextProjId: string,
+      nextMktId: string,
+      nextNav: NavSection,
+      nextLang: Language,
+      nextMode: AppMode
+    ) => {
       const ts = new Date().toISOString();
       const data: PersistedWorkspace = {
         projects: nextProjects,
@@ -117,6 +146,7 @@ export function CultureLensProvider({ children }: { children: React.ReactNode })
         lang: nextLang,
         mode: nextMode,
         lastSavedAt: ts,
+        v2Initialized: true,
       };
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -129,12 +159,11 @@ export function CultureLensProvider({ children }: { children: React.ReactNode })
     []
   );
 
-  // Auto-save debounce
   useEffect(() => {
     setSaveStatus('saving');
     const timer = setTimeout(() => {
       persistNow(projects, activeProjectId, activeMarketId, navSection, lang, mode);
-    }, 350);
+    }, 300);
     return () => clearTimeout(timer);
   }, [projects, activeProjectId, activeMarketId, navSection, lang, mode, persistNow]);
 
@@ -146,19 +175,21 @@ export function CultureLensProvider({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4200);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setToast(null), 4200);
+    return () => clearTimeout(timer);
   }, [toast]);
 
-  const activeProject = projects.find((p) => p.id === activeProjectId) || projects[0];
+  const activeProject = projects.find((p) => p.id === activeProjectId);
 
   const setActiveProjectId = useCallback(
     (id: string) => {
       setActiveProjectIdState(id);
       const found = projects.find((p) => p.id === id);
       if (found) {
-        const firstMkt = found.markets[0]?.id || 'all';
-        setActiveMarketId(firstMkt);
+        setActiveMarketId(found.markets[0]?.id || 'all');
+        // Automatically use Demo Mode only when user opens an explicitly loaded Demo Example project,
+        // and Live AI Mode for all user-created projects.
+        setMode(found.isDemo ? 'demo' : 'live');
       }
     },
     [projects]
@@ -170,9 +201,7 @@ export function CultureLensProvider({ children }: { children: React.ReactNode })
       if (section.startsWith('step') && activeProject) {
         setProjects((prev) =>
           prev.map((p) =>
-            p.id === activeProject.id
-              ? { ...p, currentStep: section as StepId }
-              : p
+            p.id === activeProject.id ? { ...p, currentStep: section as StepId } : p
           )
         );
       }
@@ -180,12 +209,36 @@ export function CultureLensProvider({ children }: { children: React.ReactNode })
     [activeProject]
   );
 
-  const createProject = useCallback((project: Project) => {
+  const createProject = useCallback((project: Project, targetSection: NavSection = 'step1') => {
     setProjects((prev) => [project, ...prev]);
     setActiveProjectIdState(project.id);
     setActiveMarketId(project.markets[0]?.id || 'all');
-    setNavSectionState('step1');
+    setMode('live');
+    setNavSectionState(targetSection);
   }, []);
+
+  const loadDemoProject = useCallback(
+    (demoId: string) => {
+      const template = DEMO_PROJECTS.find((d) => d.id === demoId);
+      if (!template) return;
+      const cloned: Project = JSON.parse(JSON.stringify(template));
+      setProjects((prev) => {
+        const withoutExisting = prev.filter((p) => p.id !== cloned.id);
+        return [cloned, ...withoutExisting];
+      });
+      setActiveProjectIdState(cloned.id);
+      setActiveMarketId(cloned.markets[0]?.id || 'all');
+      setMode('demo');
+      setNavSectionState(cloned.currentStep || 'step1');
+      showToast(
+        lang === 'zh'
+          ? `已加载示例项目：${cloned.name}（Demo 查看模式）`
+          : `Loaded example project: ${cloned.name} (Demo Mode)`,
+        'info'
+      );
+    },
+    [lang, showToast]
+  );
 
   const updateProject = useCallback(
     (
@@ -229,7 +282,8 @@ export function CultureLensProvider({ children }: { children: React.ReactNode })
       };
       setProjects((prev) => [copy, ...prev]);
       setActiveProjectIdState(copy.id);
-      showToast(lang === 'zh' ? '已复制项目' : 'Project duplicated', 'success');
+      setMode('live');
+      showToast(lang === 'zh' ? '已复制项目（可直接使用 Live AI 分析）' : 'Project duplicated', 'success');
     },
     [projects, lang, showToast]
   );
@@ -257,14 +311,14 @@ export function CultureLensProvider({ children }: { children: React.ReactNode })
   }, [projects, activeProjectId, activeMarketId, navSection, lang, mode, persistNow, showToast]);
 
   const resetDemoData = useCallback(() => {
-    setProjects((prev) => {
-      const nonDemo = prev.filter((p) => !p.id.startsWith('demo-'));
-      const merged = [...DEMO_PROJECTS, ...nonDemo];
-      return merged;
-    });
-    setActiveProjectIdState(DEMO_PROJECTS[0].id);
-    setActiveMarketId(DEMO_PROJECTS[0].markets[0]?.id || 'all');
-    showToast(lang === 'zh' ? '演示项目已重置为初始完整状态' : 'Demo projects reset', 'success');
+    setProjects((prev) => prev.filter((p) => !p.isDemo));
+    setActiveProjectIdState((prevId) => (prevId.startsWith('demo-') ? '' : prevId));
+    setMode('live');
+    setNavSectionState('dashboard');
+    showToast(
+      lang === 'zh' ? '已移除所有示例项目并重置为空白 Live AI 工作台' : 'Cleared example projects',
+      'info'
+    );
   }, [lang, showToast]);
 
   const markStepCompleted = useCallback((projectId: string, step: StepId) => {
@@ -312,6 +366,7 @@ export function CultureLensProvider({ children }: { children: React.ReactNode })
         showToast,
         clearToast,
         createProject,
+        loadDemoProject,
         updateProject,
         duplicateProject,
         deleteProject,

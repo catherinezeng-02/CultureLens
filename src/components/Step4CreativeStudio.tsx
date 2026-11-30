@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -66,6 +66,8 @@ export function Step4CreativeStudio() {
   const [assistantResult, setAssistantResult] = useState<AssistantResult | null>(null);
   const [loadingAssistant, setLoadingAssistant] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const lastAskRef = useRef<string | undefined>(undefined);
 
   if (!activeProject) {
     return (
@@ -269,64 +271,52 @@ export function Step4CreativeStudio() {
     if (!activeConcept) return;
     setAiError(null);
     const ask = customAsk || assistantPrompt.trim();
+    lastAskRef.current = ask;
     if (!ask) {
       setAiError(t(lang, '请输入协助需求或点击下方快捷按钮。', 'Enter a prompt or pick a quick action.'));
       return;
     }
 
     if (mode === 'demo') {
-      // Deterministic contextual guidance based strictly on actual project data, clearly marked Demo Mode
-      const unusedPool = activeProject.assetPool.filter(
-        (a) => !activeConcept.canvasBlocks.some((b) => b.assetId === a.id)
+      setAiError(
+        t(
+          lang,
+          '当前处于 Demo 示例查看模式。如需让 AI 基于当前项目真实研究数据与草稿提供创意协助，请切换至 Live AI Mode。',
+          'Demo Mode is for viewing example projects. Switch to Live AI Mode for contextual AI creative assistance.'
+        )
       );
-      setAssistantResult({
-        goalAlignmentFeedback: t(
-          lang,
-          `[Demo 辅助提示] 当前创意「${activeConcept.name}」已关联 ${activeConcept.canvasBlocks.length} 项研究素材。目标为「${activeProject.goals.join('、')}」，请核对核心传播信息中是否显性呈现主体与城市/品牌关联。`,
-          `[Demo Assistant] "${activeConcept.name}" links ${activeConcept.canvasBlocks.length} research assets. Check if core message clearly addresses goals: ${activeProject.goals.join(', ')}.`
-        ),
-        missingElementsNotice: [
-          activeConcept.openingHook
-            ? t(lang, '已设定开场吸引点，建议核对前 3 秒在静音模式下是否依然清晰。', 'Opening hook set; verify silent-autoplay clarity.')
-            : t(lang, '尚未填写「开场吸引点 (Opening Hook)」，建议先明确前 3 秒视觉悬念。', 'Opening Hook is currently empty.'),
-          activeConcept.variants.length < activeProject.markets.length
-            ? t(lang, `仍有 ${activeProject.markets.length - activeConcept.variants.length} 个目标市场尚未建立独立本土化版本。`, `${activeProject.markets.length - activeConcept.variants.length} markets still lack localized variants.`)
-            : t(lang, '所有目标市场均已配置独立本土化版本。', 'All target markets have variants.'),
-        ],
-        recommendedAssetTips: unusedPool.slice(0, 3).map((a) => `${a.title} — ${a.summary}`),
-        alternativeAngles: [
-          t(lang, '尝试用真实物理计时器或双屏对比强化可信度，避免过度精修的宣传片质感。', 'Use physical timers or split-screen contrast to boost authenticity.'),
-          t(lang, '在片尾留出开放式互动提问，让评论区用户决定下一期测试内容。', 'End with a comment prompt asking viewers what to test next.'),
-        ],
-        suggestedHooksOrTitles: [
-          `${activeConcept.name} — 1x Speed Uncut Test`,
-          t(lang, '实测不加特效：我们让它和人类同台完成这件日常小事', 'No CGI test: human vs. machine on an everyday fragile task'),
-        ],
-        draftRefinement: t(
-          lang,
-          'Demo 模式下仅提供结构化自检提示，不自动改写您的文案。如需 AI 动态润色或生成多语种脚本建议，请切换至 Live AI Mode。',
-          'Demo Mode offers structured checklist prompts without rewriting your draft. Switch to Live AI Mode for live copywriting assistance.'
-        ),
-      });
       return;
     }
 
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoadingAssistant(true);
     try {
       const res = await invokeAiModule<AssistantResult>(
         'assistCreativeDevelopment',
         {
           userRequest: ask,
-          projectGoals: activeProject.goals,
-          constraints: activeProject.constraints,
+          projectBrief: {
+            name: activeProject.name,
+            theme: activeProject.theme,
+            subjectIntro: activeProject.subjectIntro,
+            goals: activeProject.goals,
+            targetAudiences: activeProject.targetAudiences,
+            markets: activeProject.markets,
+            constraints: activeProject.constraints,
+          },
+          audienceInsights: activeProject.audienceInsights.slice(0, 12),
+          culturalElements: activeProject.culturalElements.slice(0, 12),
+          trendCases: activeProject.trendCases.slice(0, 6),
           concept: activeConcept,
           availableAssetPool: activeProject.assetPool,
         },
-        { lang, mode }
+        { lang, mode, signal: controller.signal }
       );
       setAssistantResult(res);
     } catch (err: any) {
-      setAiError(err.message);
+      if (err?.name !== 'AbortError') setAiError(err.message);
     } finally {
       setLoadingAssistant(false);
     }
@@ -399,10 +389,12 @@ export function Step4CreativeStudio() {
       <AiActionErrorBanner
         error={aiError}
         lang={lang}
-        onSwitchToDemo={() => {
-          setMode('demo');
+        isDemoMode={mode === 'demo'}
+        onSwitchToLive={() => {
+          setMode('live');
           setAiError(null);
         }}
+        onRetry={() => handleRunAssistant(lastAskRef.current)}
         onDismiss={() => setAiError(null)}
       />
 
@@ -1054,15 +1046,26 @@ export function Step4CreativeStudio() {
               placeholder={t(lang, '输入具体需求（例如：如何让英国版开头更自然？）', 'Ask for specific refinement...')}
               className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:outline-none"
             />
-            <button
-              type="button"
-              disabled={!activeConcept || loadingAssistant}
-              onClick={() => handleRunAssistant()}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-            >
-              {loadingAssistant ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-              {t(lang, '获取辅助建议', 'Ask Assistant')}
-            </button>
+            <div className="flex items-center gap-2">
+              {loadingAssistant && (
+                <button
+                  type="button"
+                  onClick={() => abortRef.current?.abort()}
+                  className="rounded-md border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  {t(lang, '取消', 'Cancel')}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={!activeConcept || loadingAssistant}
+                onClick={() => handleRunAssistant()}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+              >
+                {loadingAssistant ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                {t(lang, '获取辅助建议', 'Ask Assistant')}
+              </button>
+            </div>
           </div>
 
           {assistantResult && (
