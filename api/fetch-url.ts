@@ -1,5 +1,5 @@
-import { fetchPublicUrlText } from './_lib/aiEngine.ts';
-import { checkRateLimit, extractClientIp } from './_lib/rateLimit.ts';
+import { fetchPublicUrlText } from './_lib/aiEngine.js';
+import { checkRateLimit, extractClientIp } from './_lib/rateLimit.js';
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
@@ -14,7 +14,14 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+  let body: any = {};
+  try {
+    body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+  } catch {
+    res.status(400).json({ error: 'Invalid JSON request body.' });
+    return;
+  }
+
   const { url } = body;
   if (!url || typeof url !== 'string') {
     res.status(400).json({ error: 'Invalid URL.' });

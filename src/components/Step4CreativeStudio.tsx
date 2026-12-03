@@ -66,6 +66,7 @@ export function Step4CreativeStudio() {
   const [assistantResult, setAssistantResult] = useState<AssistantResult | null>(null);
   const [loadingAssistant, setLoadingAssistant] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiErrorCode, setAiErrorCode] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const lastAskRef = useRef<string | undefined>(undefined);
 
@@ -270,6 +271,7 @@ export function Step4CreativeStudio() {
   const handleRunAssistant = async (customAsk?: string) => {
     if (!activeConcept) return;
     setAiError(null);
+    setAiErrorCode(null);
     const ask = customAsk || assistantPrompt.trim();
     lastAskRef.current = ask;
     if (!ask) {
@@ -278,6 +280,7 @@ export function Step4CreativeStudio() {
     }
 
     if (mode === 'demo') {
+      setAiErrorCode('DEMO_MODE_ACTIVE');
       setAiError(
         t(
           lang,
@@ -316,7 +319,10 @@ export function Step4CreativeStudio() {
       );
       setAssistantResult(res);
     } catch (err: any) {
-      if (err?.name !== 'AbortError') setAiError(err.message);
+      if (err?.name !== 'AbortError') {
+        setAiError(err.message);
+        setAiErrorCode(err?.code || null);
+      }
     } finally {
       setLoadingAssistant(false);
     }
@@ -388,14 +394,19 @@ export function Step4CreativeStudio() {
 
       <AiActionErrorBanner
         error={aiError}
+        errorCode={aiErrorCode}
         lang={lang}
         isDemoMode={mode === 'demo'}
         onSwitchToLive={() => {
           setMode('live');
           setAiError(null);
+          setAiErrorCode(null);
         }}
         onRetry={() => handleRunAssistant(lastAskRef.current)}
-        onDismiss={() => setAiError(null)}
+        onDismiss={() => {
+          setAiError(null);
+          setAiErrorCode(null);
+        }}
       />
 
       {/* Concept Selector Strip */}

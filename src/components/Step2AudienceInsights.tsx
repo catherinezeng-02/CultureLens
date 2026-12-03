@@ -66,6 +66,7 @@ export function Step2AudienceInsights() {
   const [platformAccessNotice, setPlatformAccessNotice] = useState<string | null>(null);
   const [lastAiAction, setLastAiAction] = useState<'search' | 'insights' | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiErrorCode, setAiErrorCode] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   // Add Source Form State
@@ -119,6 +120,7 @@ export function Step2AudienceInsights() {
     if (!newSrcUrl.trim()) return;
     setFetchingUrl(true);
     setAiError(null);
+    setAiErrorCode(null);
     const res = await fetchUrlContent(newSrcUrl.trim());
     setFetchingUrl(false);
     if (!res.ok) {
@@ -220,11 +222,13 @@ export function Step2AudienceInsights() {
 
   const handleScreenSource = async (src: ResearchSource) => {
     setAiError(null);
+    setAiErrorCode(null);
     if (mode === 'demo') {
       if (src.aiEvaluation) {
         showToast(t(lang, '该演示资料已含筛选评估记录。', 'Demo source already evaluated.'), 'info');
         return;
       }
+      setAiErrorCode('DEMO_MODE_ACTIVE');
       setAiError(
         t(
           lang,
@@ -258,6 +262,7 @@ export function Step2AudienceInsights() {
       showToast(t(lang, 'AI 资料初筛完成', 'Source screening complete'), 'success');
     } catch (err: any) {
       setAiError(err.message);
+      setAiErrorCode(err?.code || null);
     } finally {
       setScreeningId(null);
     }
@@ -265,8 +270,10 @@ export function Step2AudienceInsights() {
 
   const handleWebSearchSources = async () => {
     setAiError(null);
+    setAiErrorCode(null);
     setLastAiAction('search');
     if (mode === 'demo') {
+      setAiErrorCode('DEMO_MODE_ACTIVE');
       setAiError(
         t(
           lang,
@@ -370,7 +377,19 @@ export function Step2AudienceInsights() {
         retrieved.length > 0 ? 'success' : 'info'
       );
     } catch (err: any) {
-      if (err?.name !== 'AbortError') setAiError(err.message);
+      if (err?.name !== 'AbortError') {
+        setAiError(err.message);
+        setAiErrorCode(err?.code || null);
+        if (err?.code === 'AI_SEARCH_UNAVAILABLE') {
+          setPlatformAccessNotice(
+            t(
+              lang,
+              'Google Search 联网检索当前受限或暂不可用，不影响基础 AI 分析功能。您可以点击上方「手动导入资料」粘贴公开链接正文、评论摘录或上传文本资料后继续生成受众洞察。',
+              'Google Search grounding is currently unavailable, while core AI analysis remains available. Import URLs, excerpts, or files manually below to continue.'
+            )
+          );
+        }
+      }
     } finally {
       setSearchingWeb(false);
     }
@@ -378,6 +397,7 @@ export function Step2AudienceInsights() {
 
   const handleGenerateInsights = async () => {
     setAiError(null);
+    setAiErrorCode(null);
     setLastAiAction('insights');
     if (includedSources.length === 0) {
       setAiError(
@@ -392,6 +412,7 @@ export function Step2AudienceInsights() {
     }
 
     if (mode === 'demo') {
+      setAiErrorCode('DEMO_MODE_ACTIVE');
       setAiError(
         t(
           lang,
@@ -480,7 +501,10 @@ export function Step2AudienceInsights() {
       setSubView('insights');
       showToast(t(lang, `已生成 ${generated.length} 条基于证据的受众洞察`, `Generated ${generated.length} audience insights`), 'success');
     } catch (err: any) {
-      if (err?.name !== 'AbortError') setAiError(err.message);
+      if (err?.name !== 'AbortError') {
+        setAiError(err.message);
+        setAiErrorCode(err?.code || null);
+      }
     } finally {
       setLoadingInsights(false);
     }
@@ -585,17 +609,22 @@ export function Step2AudienceInsights() {
 
       <AiActionErrorBanner
         error={aiError}
+        errorCode={aiErrorCode}
         lang={lang}
         isDemoMode={mode === 'demo'}
         onSwitchToLive={() => {
           setMode('live');
           setAiError(null);
+          setAiErrorCode(null);
         }}
         onRetry={() => {
           if (lastAiAction === 'search') handleWebSearchSources();
           else handleGenerateInsights();
         }}
-        onDismiss={() => setAiError(null)}
+        onDismiss={() => {
+          setAiError(null);
+          setAiErrorCode(null);
+        }}
       />
 
       {/* Synced Research Tasks Strip from Step 1 */}
@@ -1200,6 +1229,21 @@ export function Step2AudienceInsights() {
               </button>
             ))}
           </div>
+
+          {!activeProject.isDemo &&
+            activeProject.audienceInsights.length > 0 &&
+            !includedSources.some((s) => !s.isDemo && Boolean(s.url)) && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                <span>
+                  {t(
+                    lang,
+                    '当前分析基于用户提供的资料及 AI 推断，未执行实时网络检索。',
+                    'Current analysis is based on user-provided materials and AI inference; live web search was not executed.'
+                  )}
+                </span>
+              </div>
+            )}
 
           {visibleInsights.length === 0 ? (
             <EmptyState

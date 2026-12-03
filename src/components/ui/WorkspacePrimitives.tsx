@@ -169,8 +169,87 @@ export function EmptyState({
   );
 }
 
+function getErrorGuidance(
+  error: string,
+  errorCode: string | null | undefined,
+  lang: Language
+): string {
+  const code = errorCode || '';
+  const lower = error.toLowerCase();
+
+  if (code === 'DEMO_MODE_ACTIVE' || lower.includes('demo mode') || error.includes('Demo 示例')) {
+    return t(
+      lang,
+      '您的既有输入已保留。点击右侧「切换至 Live AI Mode」即可调用真实 Gemini AI 执行当前分析。',
+      'Your inputs are preserved. Switch to Live AI Mode to run real Gemini analysis.'
+    );
+  }
+  if (code === 'AI_NOT_CONFIGURED') {
+    return t(
+      lang,
+      '您的既有输入已保留。请在部署平台的环境变量或 Secrets 面板配置 GEMINI_API_KEY 并重新部署后重试。',
+      'Your inputs are preserved. Configure GEMINI_API_KEY in deployment environment variables and retry.'
+    );
+  }
+  if (code === 'AI_KEY_INVALID') {
+    return t(
+      lang,
+      '您的既有输入已保留。当前环境变量中的密钥已被读取，但被 Google AI 上游判定无效，请核对密钥或检查是否启用 Generative Language API。',
+      'Your inputs are preserved. Server API key was rejected by Google AI; verify the key and API enablement.'
+    );
+  }
+  if (code === 'AI_PERMISSION_DENIED') {
+    return t(
+      lang,
+      '您的既有输入已保留。当前密钥权限不足或项目未开通对应能力，请检查 Google AI Studio / GCP 项目权限。',
+      'Your inputs are preserved. API key lacks permission for this request or capability.'
+    );
+  }
+  if (code === 'AI_QUOTA_EXCEEDED' || lower.includes('quota') || error.includes('配额') || error.includes('频繁')) {
+    return t(
+      lang,
+      '您的既有输入已保留。当前密钥配额或并发速率已达上限，请稍后重试，或切换/升级可用配额密钥。',
+      'Your inputs are preserved. API quota or rate limit exceeded; retry shortly.'
+    );
+  }
+  if (code === 'AI_SEARCH_UNAVAILABLE' || lower.includes('google search')) {
+    return t(
+      lang,
+      '您的既有输入已保留。Google Search 联网检索当前受限或暂不可用，基础 AI 分析仍可正常使用；您可在下方手动粘贴网页链接或导入资料正文。',
+      'Your inputs are preserved. Google Search grounding is currently unavailable, while core AI analysis remains usable; you can import URLs or text manually.'
+    );
+  }
+  if (code === 'AI_RESPONSE_PARSE_ERROR' || lower.includes('json')) {
+    return t(
+      lang,
+      '您的既有输入已保留。模型连接正常，但本次结构化 JSON 输出格式异常，请直接点击重试。',
+      'Your inputs are preserved. Model connected, but structured JSON parsing failed; please retry.'
+    );
+  }
+  if (code === 'AI_REQUEST_TIMEOUT' || lower.includes('超时') || lower.includes('timeout')) {
+    return t(
+      lang,
+      '您的既有输入已保留。请求超时，可精简输入内容后点击重试。',
+      'Your inputs are preserved. The request timed out; please retry.'
+    );
+  }
+  if (code === 'AI_NETWORK_ERROR' || lower.includes('network') || error.includes('无法连接服务端')) {
+    return t(
+      lang,
+      '您的既有输入已保留。前端未能连通服务端接口，请检查网络连接或至 Settings 页面查看服务状态诊断。',
+      'Your inputs are preserved. Could not reach server endpoint; check network or Settings diagnostics.'
+    );
+  }
+  return t(
+    lang,
+    '您的既有输入和研究内容已保留。请查看上方具体报错信息或前往 Settings 执行连接诊断后重试。',
+    'Your inputs remain preserved. Review the error above or run connection diagnostics in Settings.'
+  );
+}
+
 export function AiActionErrorBanner({
   error,
+  errorCode,
   lang,
   onRetry,
   onSwitchToLive,
@@ -178,6 +257,7 @@ export function AiActionErrorBanner({
   onDismiss,
 }: {
   error: string | null;
+  errorCode?: string | null;
   lang: Language;
   onRetry?: () => void;
   onSwitchToLive?: () => void;
@@ -190,13 +270,16 @@ export function AiActionErrorBanner({
       <div className="flex items-start gap-2.5">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
         <div className="space-y-1">
-          <p className="leading-relaxed">{error}</p>
-          <p className="text-xs text-rose-700">
-            {t(
-              lang,
-              '您的既有输入和研究内容已保留。请检查服务端 GEMINI_API_KEY 配置、网络或额度后重试。',
-              'Your inputs remain preserved. Verify GEMINI_API_KEY, network, or quota and retry.'
+          <div className="flex flex-wrap items-center gap-2">
+            {errorCode && (
+              <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-rose-800">
+                {errorCode}
+              </span>
             )}
+            <p className="leading-relaxed">{error}</p>
+          </div>
+          <p className="text-xs text-rose-700">
+            {getErrorGuidance(error, errorCode, lang)}
           </p>
         </div>
       </div>

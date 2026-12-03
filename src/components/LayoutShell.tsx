@@ -253,9 +253,13 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
                 title={
-                  aiHealth.aiConfigured
-                    ? t(lang, 'Live AI 已就绪', 'Live AI Ready')
-                    : t(lang, '需要配置服务端 GEMINI_API_KEY', 'Requires server GEMINI_API_KEY')
+                  aiHealth.serverState === 'checking'
+                    ? t(lang, '正在检测服务端连接状态...', 'Checking server AI status...')
+                    : aiHealth.serverState !== 'available'
+                    ? t(lang, '服务端接口异常，请到 Settings 查看诊断', 'Server endpoint issue, check Settings')
+                    : aiHealth.keyState === 'configured'
+                    ? t(lang, `Live AI 已就绪 (${aiHealth.model})`, `Live AI Ready (${aiHealth.model})`)
+                    : t(lang, '未检测到服务端 GEMINI_API_KEY', 'Server GEMINI_API_KEY not configured')
                 }
               >
                 Live AI

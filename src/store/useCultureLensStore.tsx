@@ -8,7 +8,13 @@ import {
   StaleModuleMap,
 } from '../types';
 import { DEMO_PROJECTS } from '../data/demoProjects';
-import { checkAiHealth, AiHealthStatus } from '../services/aiService';
+import {
+  AiDiagnosticsState,
+  AiHealthStatus,
+  checkAiHealth,
+  testAiConnection,
+  testAiSearchGrounding,
+} from '../services/aiService';
 
 const STORAGE_KEY = 'culturelens_workspace_v1';
 
@@ -32,6 +38,9 @@ interface StoreContextValue {
   lang: Language;
   mode: AppMode;
   aiHealth: AiHealthStatus;
+  aiDiagnostics: AiDiagnosticsState;
+  refreshAiHealth: () => Promise<AiHealthStatus>;
+  runAiDiagnostics: () => Promise<void>;
   saveStatus: 'saved' | 'saving';
   lastSavedAt: string;
   toast: { message: string; type: 'success' | 'info' | 'error' } | null;
@@ -116,17 +125,126 @@ export function CultureLensProvider({ children }: { children: React.ReactNode })
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
   const [lastSavedAt, setLastSavedAt] = useState<string>(initial.lastSavedAt);
   const [aiHealth, setAiHealth] = useState<AiHealthStatus>({
-    ok: true,
+    ok: false,
+    serverState: 'checking',
+    keyState: 'checking',
     aiConfigured: false,
     model: 'gemini-4-hydrogen',
   });
+  const [aiDiagnostics, setAiDiagnostics] = useState<AiDiagnosticsState>({
+    modelState: 'untested',
+    searchState: 'untested',
+  });
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
 
-  useEffect(() => {
-    checkAiHealth().then((health) => {
-      setAiHealth(health);
-    });
+  const refreshAiHealth = useCallback(async () => {
+    setAiHealth((prev) => ({
+      ...prev,
+      serverState: 'checking',
+      keyState: 'checking',
+    }));
+    const health = await checkAiHealth();
+    setAiHealth(health);
+    return health;
   }, []);
+
+  const runAiDiagnostics = useCallback(async () => {
+    const health = await refreshAiHealth();
+    const testedAt = new Date().toISOString();
+
+    if (health.serverState !== 'available') {
+      setAiDiagnostics({
+        modelState: 'failed',
+        modelErrorCode: 'AI_NETWORK_ERROR',
+        modelErrorDetail:
+          lang === 'zh'
+            ? `服务端接口不可用或返回异常（${health.errorDetail || '请检查 /api/health'}），暂无法执行模型连接测试。`
+            : `Server endpoint unavailable (${health.errorDetail || 'check /api/health'}).`,
+        searchState: 'error',
+        searchErrorDetail:
+          lang === 'zh'
+            ? '因服务端接口异常，未执行 Google Search 测试。'
+            : 'Google Search test skipped because server endpoint is unavailable.',
+        lastTestedAt: testedAt,
+      });
+      return;
+    }
+
+    if (health.keyState !== 'configured') {
+      setAiDiagnostics({
+        modelState: 'failed',
+        modelErrorCode: 'AI_NOT_CONFIGURED',
+        modelErrorDetail:
+          lang === 'zh'
+            ? '服务端接口正常，但未检测到 GEMINI_API_KEY / GOOGLE_API_KEY。'
+            : 'Server endpoint is healthy, but GEMINI_API_KEY / GOOGLE_API_KEY is not configured.',
+        searchState: 'error',
+        searchErrorCode: 'AI_NOT_CONFIGURED',
+        searchErrorDetail:
+          lang === 'zh'
+            ? '未配置服务端密钥，未执行 Google Search 测试。'
+            : 'Skipped Google Search test because server API key is missing.',
+        lastTestedAt: testedAt,
+      });
+      return;
+    }
+
+    setAiDiagnostics({
+      modelState: 'testing',
+      searchState: 'testing',
+    });
+
+    try {
+      const conn = await testAiConnection(lang);
+      setAiDiagnostics((prev) => ({
+        ...prev,
+        modelState: 'connected',
+        modelUsed: conn.modelUsed,
+        modelLatencyMs: conn.latencyMs,
+        modelReply: conn.reply,
+        modelErrorCode: undefined,
+        modelErrorDetail: undefined,
+        searchState: 'testing',
+      }));
+
+      try {
+        const searchRes = await testAiSearchGrounding(lang);
+        setAiDiagnostics((prev) => ({
+          ...prev,
+          searchState: searchRes.searchAvailable ? 'available' : searchRes.status,
+          searchChunkCount: searchRes.chunkCount,
+          searchSampleTitle: searchRes.sampleTitle,
+          searchErrorCode: searchRes.errorCode,
+          searchErrorDetail: searchRes.detail,
+          lastTestedAt: new Date().toISOString(),
+        }));
+      } catch (searchErr: any) {
+        setAiDiagnostics((prev) => ({
+          ...prev,
+          searchState: 'error',
+          searchErrorCode: searchErr?.code || 'AI_SEARCH_UNAVAILABLE',
+          searchErrorDetail: searchErr?.message || 'Search grounding test failed.',
+          lastTestedAt: new Date().toISOString(),
+        }));
+      }
+    } catch (connErr: any) {
+      setAiDiagnostics({
+        modelState: 'failed',
+        modelErrorCode: connErr?.code || 'AI_UPSTREAM_ERROR',
+        modelErrorDetail: connErr?.message || 'Connection test failed.',
+        searchState: 'error',
+        searchErrorDetail:
+          lang === 'zh'
+            ? '基础模型连接未通过，未继续执行 Google Search 测试。'
+            : 'Skipped Google Search test because base model connection failed.',
+        lastTestedAt: new Date().toISOString(),
+      });
+    }
+  }, [lang, refreshAiHealth]);
+
+  useEffect(() => {
+    void refreshAiHealth();
+  }, [refreshAiHealth]);
 
   const persistNow = useCallback(
     (
@@ -355,6 +473,9 @@ export function CultureLensProvider({ children }: { children: React.ReactNode })
         lang,
         mode,
         aiHealth,
+        aiDiagnostics,
+        refreshAiHealth,
+        runAiDiagnostics,
         saveStatus,
         lastSavedAt,
         toast,

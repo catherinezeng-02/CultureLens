@@ -39,6 +39,7 @@ export function FinalReportView() {
   );
   const [loadingExec, setLoadingExec] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiErrorCode, setAiErrorCode] = useState<string | null>(null);
 
   if (!activeProject) {
     return (
@@ -77,7 +78,9 @@ export function FinalReportView() {
 
   const handleGenerateExecutiveNote = async () => {
     setAiError(null);
+    setAiErrorCode(null);
     if (mode === 'demo') {
+      setAiErrorCode('DEMO_MODE_ACTIVE');
       setAiError(
         t(
           lang,
@@ -119,6 +122,7 @@ export function FinalReportView() {
       showToast(t(lang, '已更新报告执行摘要', 'Executive summary updated'), 'success');
     } catch (err: any) {
       setAiError(err.message);
+      setAiErrorCode(err?.code || null);
     } finally {
       setLoadingExec(false);
     }
@@ -293,14 +297,19 @@ export function FinalReportView() {
 
       <AiActionErrorBanner
         error={aiError}
+        errorCode={aiErrorCode}
         lang={lang}
         isDemoMode={mode === 'demo'}
         onSwitchToLive={() => {
           setMode('live');
           setAiError(null);
+          setAiErrorCode(null);
         }}
         onRetry={handleGenerateExecutiveNote}
-        onDismiss={() => setAiError(null)}
+        onDismiss={() => {
+          setAiError(null);
+          setAiErrorCode(null);
+        }}
       />
 
       {/* Section Selector */}

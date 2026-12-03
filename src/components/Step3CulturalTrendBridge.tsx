@@ -77,6 +77,7 @@ export function Step3CulturalTrendBridge() {
 
   const [loadingModule, setLoadingModule] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiErrorCode, setAiErrorCode] = useState<string | null>(null);
   const matrixRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const lastRetryRef = useRef<(() => void) | null>(null);
@@ -131,8 +132,10 @@ export function Step3CulturalTrendBridge() {
 
   const handleDeconstructSubject = async () => {
     setAiError(null);
+    setAiErrorCode(null);
     lastRetryRef.current = handleDeconstructSubject;
     if (mode === 'demo') {
+      setAiErrorCode('DEMO_MODE_ACTIVE');
       setAiError(
         t(
           lang,
@@ -202,7 +205,10 @@ export function Step3CulturalTrendBridge() {
       if (added[0]) setSelectedElementId(added[0].id);
       showToast(t(lang, `已解构 ${added.length} 个文化传播元素`, `Deconstructed ${added.length} elements`), 'success');
     } catch (err: any) {
-      if (err?.name !== 'AbortError') setAiError(err.message);
+      if (err?.name !== 'AbortError') {
+        setAiError(err.message);
+        setAiErrorCode(err?.code || null);
+      }
     } finally {
       setLoadingModule(null);
     }
@@ -324,8 +330,10 @@ export function Step3CulturalTrendBridge() {
 
   const handleDeconstructTrend = async (tc: TrendCase) => {
     setAiError(null);
+    setAiErrorCode(null);
     lastRetryRef.current = () => handleDeconstructTrend(tc);
     if (mode === 'demo') {
+      setAiErrorCode('DEMO_MODE_ACTIVE');
       setAiError(
         t(
           lang,
@@ -364,7 +372,10 @@ export function Step3CulturalTrendBridge() {
       );
       showToast(t(lang, '热点机制与跨市场迁移分析完成', 'Trend mechanism & transferability analyzed'), 'success');
     } catch (err: any) {
-      if (err?.name !== 'AbortError') setAiError(err.message);
+      if (err?.name !== 'AbortError') {
+        setAiError(err.message);
+        setAiErrorCode(err?.code || null);
+      }
     } finally {
       setLoadingModule(null);
     }
@@ -403,8 +414,10 @@ export function Step3CulturalTrendBridge() {
   // Opportunity Matching
   const handleMatchOpportunities = async () => {
     setAiError(null);
+    setAiErrorCode(null);
     lastRetryRef.current = handleMatchOpportunities;
     if (mode === 'demo') {
+      setAiErrorCode('DEMO_MODE_ACTIVE');
       setAiError(
         t(
           lang,
@@ -463,7 +476,10 @@ export function Step3CulturalTrendBridge() {
       markStepCompleted(activeProject.id, 'step3');
       showToast(t(lang, `已匹配 ${matched.length} 个潜在传播机会`, `Matched ${matched.length} opportunities`), 'success');
     } catch (err: any) {
-      if (err?.name !== 'AbortError') setAiError(err.message);
+      if (err?.name !== 'AbortError') {
+        setAiError(err.message);
+        setAiErrorCode(err?.code || null);
+      }
     } finally {
       setLoadingModule(null);
     }
@@ -554,14 +570,19 @@ export function Step3CulturalTrendBridge() {
 
       <AiActionErrorBanner
         error={aiError}
+        errorCode={aiErrorCode}
         lang={lang}
         isDemoMode={mode === 'demo'}
         onSwitchToLive={() => {
           setMode('live');
           setAiError(null);
+          setAiErrorCode(null);
         }}
         onRetry={() => lastRetryRef.current?.()}
-        onDismiss={() => setAiError(null)}
+        onDismiss={() => {
+          setAiError(null);
+          setAiErrorCode(null);
+        }}
       />
 
       {/* 3 Sub-Module Switcher */}

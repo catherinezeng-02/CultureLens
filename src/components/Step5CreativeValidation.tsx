@@ -40,6 +40,7 @@ export function Step5CreativeValidation() {
   const [activeSubTab, setActiveSubTab] = useState<'dimensions' | 'perspectives' | 'cross_market' | 'compare'>('dimensions');
   const [loadingValidation, setLoadingValidation] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiErrorCode, setAiErrorCode] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   if (!activeProject) {
@@ -74,8 +75,10 @@ export function Step5CreativeValidation() {
   const handleRunValidation = async () => {
     if (!concept) return;
     setAiError(null);
+    setAiErrorCode(null);
 
     if (mode === 'demo') {
+      setAiErrorCode('DEMO_MODE_ACTIVE');
       setAiError(
         t(
           lang,
@@ -148,7 +151,10 @@ export function Step5CreativeValidation() {
       markStepCompleted(activeProject.id, 'step5');
       showToast(t(lang, '已完成 9 维度证据交叉验证', '9-dimension validation complete'), 'success');
     } catch (err: any) {
-      if (err?.name !== 'AbortError') setAiError(err.message);
+      if (err?.name !== 'AbortError') {
+        setAiError(err.message);
+        setAiErrorCode(err?.code || null);
+      }
     } finally {
       setLoadingValidation(false);
     }
@@ -238,14 +244,19 @@ export function Step5CreativeValidation() {
 
       <AiActionErrorBanner
         error={aiError}
+        errorCode={aiErrorCode}
         lang={lang}
         isDemoMode={mode === 'demo'}
         onSwitchToLive={() => {
           setMode('live');
           setAiError(null);
+          setAiErrorCode(null);
         }}
         onRetry={handleRunValidation}
-        onDismiss={() => setAiError(null)}
+        onDismiss={() => {
+          setAiError(null);
+          setAiErrorCode(null);
+        }}
       />
 
       {!concept ? (

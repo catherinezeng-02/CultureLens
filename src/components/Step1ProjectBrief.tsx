@@ -56,6 +56,7 @@ export function Step1ProjectBrief() {
   const [loadingTasks, setLoadingTasks] = useState(false);
   const [lastAiAction, setLastAiAction] = useState<'context' | 'tasks' | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiErrorCode, setAiErrorCode] = useState<string | null>(null);
   const [activeContextTab, setActiveContextTab] = useState<'overview' | 'markets' | 'boundaries'>('overview');
   const [addingTaskOpen, setAddingTaskOpen] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -225,15 +226,18 @@ export function Step1ProjectBrief() {
 
   const handleGenerateContext = async () => {
     if (!activeProject.theme.trim() && !activeProject.subjectIntro.trim()) {
+      setAiErrorCode(null);
       setAiError(
         t(lang, '请先填写传播主题或传播主体介绍，再生成项目背景。', 'Please fill in Theme or Subject Intro first.')
       );
       return;
     }
     setAiError(null);
+    setAiErrorCode(null);
     setLastAiAction('context');
 
     if (mode === 'demo') {
+      setAiErrorCode('DEMO_MODE_ACTIVE');
       setAiError(
         t(
           lang,
@@ -282,6 +286,7 @@ export function Step1ProjectBrief() {
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
         setAiError(err.message);
+        setAiErrorCode(err?.code || null);
       }
     } finally {
       setLoadingContext(false);
@@ -290,8 +295,10 @@ export function Step1ProjectBrief() {
 
   const handleGenerateResearchPlan = async () => {
     setAiError(null);
+    setAiErrorCode(null);
     setLastAiAction('tasks');
     if (mode === 'demo') {
+      setAiErrorCode('DEMO_MODE_ACTIVE');
       setAiError(
         t(
           lang,
@@ -351,6 +358,7 @@ export function Step1ProjectBrief() {
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
         setAiError(err.message);
+        setAiErrorCode(err?.code || null);
       }
     } finally {
       setLoadingTasks(false);
@@ -451,17 +459,22 @@ export function Step1ProjectBrief() {
 
       <AiActionErrorBanner
         error={aiError}
+        errorCode={aiErrorCode}
         lang={lang}
         isDemoMode={mode === 'demo'}
         onSwitchToLive={() => {
           setMode('live');
           setAiError(null);
+          setAiErrorCode(null);
         }}
         onRetry={() => {
           if (lastAiAction === 'tasks') handleGenerateResearchPlan();
           else handleGenerateContext();
         }}
-        onDismiss={() => setAiError(null)}
+        onDismiss={() => {
+          setAiError(null);
+          setAiErrorCode(null);
+        }}
       />
 
       {/* Section A–F Form */}

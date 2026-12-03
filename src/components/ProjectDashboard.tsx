@@ -101,6 +101,7 @@ export function ProjectDashboard() {
   const [attachmentText, setAttachmentText] = useState('');
   const [startingResearch, setStartingResearch] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [parseErrorCode, setParseErrorCode] = useState<string | null>(null);
   const [abortCtrl, setAbortCtrl] = useState<AbortController | null>(null);
 
   const [showExamplesModal, setShowExamplesModal] = useState(false);
@@ -136,6 +137,7 @@ export function ProjectDashboard() {
   const handleStartResearch = async () => {
     const cleanPrompt = promptInput.trim();
     if (!cleanPrompt && !attachmentText.trim()) {
+      setParseErrorCode(null);
       setParseError(
         t(
           lang,
@@ -147,6 +149,7 @@ export function ProjectDashboard() {
     }
 
     setParseError(null);
+    setParseErrorCode(null);
     const controller = new AbortController();
     setAbortCtrl(controller);
     setStartingResearch(true);
@@ -273,6 +276,7 @@ export function ProjectDashboard() {
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
         setParseError(err?.message || 'Failed to parse brief.');
+        setParseErrorCode(err?.code || null);
       }
     } finally {
       setStartingResearch(false);
@@ -402,7 +406,11 @@ export function ProjectDashboard() {
               {t(lang, '你想向世界传播什么？', 'What do you want to communicate to the world?')}
             </h2>
             <span className="text-xs font-medium text-slate-500">
-              {aiHealth.aiConfigured
+              {aiHealth.serverState === 'checking'
+                ? t(lang, '正在检测服务端状态...', 'Checking server status...')
+                : aiHealth.serverState !== 'available'
+                ? t(lang, '服务端状态未知（请至 Settings 诊断）', 'Server status unknown (check Settings)')
+                : aiHealth.keyState === 'configured'
                 ? t(lang, `Live AI 就绪 · ${aiHealth.model}`, `Live AI Ready · ${aiHealth.model}`)
                 : t(lang, '未检测到服务端 GEMINI_API_KEY', 'Server GEMINI_API_KEY not configured')}
             </span>
@@ -418,9 +426,13 @@ export function ProjectDashboard() {
 
           <AiActionErrorBanner
             error={parseError}
+            errorCode={parseErrorCode}
             lang={lang}
             onRetry={handleStartResearch}
-            onDismiss={() => setParseError(null)}
+            onDismiss={() => {
+              setParseError(null);
+              setParseErrorCode(null);
+            }}
           />
 
           <div className="space-y-3">
@@ -526,7 +538,15 @@ export function ProjectDashboard() {
                   '当前正在查看预置示例项目；创建或打开自建项目时将自动使用 Live AI Mode。',
                   'Viewing preset example project. Custom projects always use Live AI Mode.'
                 )
-              : aiHealth.aiConfigured
+              : aiHealth.serverState === 'checking'
+              ? t(lang, '正在检测服务端模型与密钥配置状态...', 'Checking server AI & key status...')
+              : aiHealth.serverState !== 'available'
+              ? t(
+                  lang,
+                  '当前无法确认服务端状态（接口未正常响应），请前往 Settings 点击「测试 AI 连接」查看详细诊断。',
+                  'Unable to verify server AI status right now. Visit Settings to run diagnostics.'
+                )
+              : aiHealth.keyState === 'configured'
               ? t(
                   lang,
                   `已连接服务端 ${aiHealth.model}，支持 Google Search 联网资料检索与动态分析。`,

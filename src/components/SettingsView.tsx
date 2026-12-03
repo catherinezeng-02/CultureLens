@@ -1,5 +1,16 @@
 import React from 'react';
-import { BookOpen, Download, RotateCcw } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  BookOpen,
+  CheckCircle2,
+  Download,
+  Globe,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  XCircle,
+} from 'lucide-react';
 import { useCultureLens } from '../store/useCultureLensStore';
 import { t } from '../i18n';
 import { DEMO_PROJECTS } from '../data/demoProjects';
@@ -13,10 +24,18 @@ export function SettingsView() {
     mode,
     setMode,
     aiHealth,
+    aiDiagnostics,
+    refreshAiHealth,
+    runAiDiagnostics,
     loadDemoProject,
     resetDemoData,
     saveNow,
   } = useCultureLens();
+
+  const isRunningDiag =
+    aiHealth.serverState === 'checking' ||
+    aiDiagnostics.modelState === 'testing' ||
+    aiDiagnostics.searchState === 'testing';
 
   const handleExportAllWorkspace = () => {
     const blob = new Blob([JSON.stringify(projects, null, 2)], {
@@ -38,8 +57,8 @@ export function SettingsView() {
         title={t(lang, '工作台设置 (Settings)', 'Workspace Settings')}
         subtitle={t(
           lang,
-          '管理默认 Live AI 运行模式、界面语言、本地数据持久化备份及示例项目入口。',
-          'Manage Live AI mode, display language, local backup, and example projects.'
+          '管理默认 Live AI 运行模式、服务端诊断状态、界面语言、本地数据备份及示例项目入口。',
+          'Manage Live AI mode, server diagnostics, display language, local backup, and example projects.'
         )}
       />
 
@@ -92,25 +111,262 @@ export function SettingsView() {
           </button>
         </div>
 
-        <div className="rounded-md bg-slate-50 p-4 text-xs text-slate-700 space-y-1">
-          <div>
-            <span className="font-semibold text-slate-900">
-              {t(lang, '服务端模型连接状态：', 'Server AI Status: ')}
-            </span>
-            {aiHealth.aiConfigured ? (
-              <span className="font-medium text-emerald-700">
-                {t(lang, `已配置服务端密钥（模型：${aiHealth.model}）`, `Configured (Model: ${aiHealth.model})`)}
-              </span>
-            ) : (
-              <span className="font-medium text-amber-700">
+        {/* 4-Dimension Server & Gemini Status Panel */}
+        <div className="rounded-md border border-slate-200 bg-slate-50/80 p-4 text-xs text-slate-700 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+            <div>
+              <div className="font-semibold text-slate-900">
+                {t(lang, '服务端模型连接状态与四维诊断', 'Server & Gemini Diagnostics')}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
                 {t(
                   lang,
-                  '未检测到服务端 GEMINI_API_KEY。请在部署平台的环境变量或 Secrets 面板配置，勿在前端代码暴露密钥。',
-                  'Server GEMINI_API_KEY is not set. Configure it in server environment variables.'
+                  '严格区分接口可达性、密钥配置、基础模型连通性与 Google Search 检索能力。',
+                  'Separates endpoint reachability, key presence, base model connectivity, and Google Search grounding.'
                 )}
-              </span>
-            )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={aiHealth.serverState === 'checking'}
+                onClick={() => void refreshAiHealth()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${aiHealth.serverState === 'checking' ? 'animate-spin' : ''}`}
+                />
+                {t(lang, '重新检测状态', 'Refresh Status')}
+              </button>
+              <button
+                type="button"
+                disabled={isRunningDiag}
+                onClick={() => void runAiDiagnostics()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
+              >
+                {isRunningDiag ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Activity className="h-3.5 w-3.5" />
+                )}
+                {isRunningDiag
+                  ? t(lang, '正在检测连接...', 'Testing...')
+                  : t(lang, '测试 AI 连接', 'Test AI Connection')}
+              </button>
+            </div>
           </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {/* 1. Server API Endpoint Status */}
+            <div className="rounded border border-slate-200 bg-white p-3 space-y-1">
+              <div className="text-[11px] font-medium text-slate-500">
+                {t(lang, '1. 服务端接口状态 (/api/health)', '1. Server API Status (/api/health)')}
+              </div>
+              {aiHealth.serverState === 'checking' && (
+                <div className="flex items-center gap-1.5 font-medium text-slate-600">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {t(lang, '正在检测服务端接口...', 'Checking server endpoint...')}
+                </div>
+              )}
+              {aiHealth.serverState === 'available' && (
+                <div className="flex items-center gap-1.5 font-medium text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  {t(
+                    lang,
+                    `接口正常 (${aiHealth.environment || 'server'} · HTTP ${aiHealth.httpStatus || 200})`,
+                    `Available (${aiHealth.environment || 'server'} · HTTP ${aiHealth.httpStatus || 200})`
+                  )}
+                </div>
+              )}
+              {aiHealth.serverState === 'error' && (
+                <div className="flex items-start gap-1.5 font-medium text-rose-700">
+                  <XCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    {t(
+                      lang,
+                      `接口返回异常（${aiHealth.errorDetail || `HTTP ${aiHealth.httpStatus}`}）`,
+                      `Endpoint error (${aiHealth.errorDetail || `HTTP ${aiHealth.httpStatus}`})`
+                    )}
+                  </span>
+                </div>
+              )}
+              {aiHealth.serverState === 'unreachable' && (
+                <div className="flex items-start gap-1.5 font-medium text-rose-700">
+                  <XCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    {t(
+                      lang,
+                      `服务端接口不可达（${aiHealth.errorDetail || '网络或部署异常'}）`,
+                      `Server unreachable (${aiHealth.errorDetail || 'network/deploy error'})`
+                    )}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Key Configuration Status */}
+            <div className="rounded border border-slate-200 bg-white p-3 space-y-1">
+              <div className="text-[11px] font-medium text-slate-500">
+                {t(lang, '2. Gemini API 配置状态', '2. Gemini API Key Configuration')}
+              </div>
+              {aiHealth.keyState === 'checking' && (
+                <div className="flex items-center gap-1.5 font-medium text-slate-600">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {t(lang, '正在检测环境变量状态...', 'Checking server key configuration...')}
+                </div>
+              )}
+              {aiHealth.keyState === 'configured' && (
+                <div className="flex items-start gap-1.5 font-medium text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    {t(
+                      lang,
+                      `已配置服务端密钥（变量：${aiHealth.keySource || 'GEMINI_API_KEY'} · 模型：${aiHealth.model}）`,
+                      `Configured (${aiHealth.keySource || 'GEMINI_API_KEY'} · Model: ${aiHealth.model})`
+                    )}
+                  </span>
+                </div>
+              )}
+              {aiHealth.keyState === 'missing' && (
+                <div className="flex items-start gap-1.5 font-medium text-amber-700">
+                  <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    {t(
+                      lang,
+                      '未检测到服务端 GEMINI_API_KEY。请在部署平台的环境变量或 Secrets 面板配置，勿在前端代码暴露密钥。',
+                      'Server GEMINI_API_KEY is not set. Configure it in server environment variables.'
+                    )}
+                  </span>
+                </div>
+              )}
+              {aiHealth.keyState === 'unknown' && (
+                <div className="flex items-start gap-1.5 font-medium text-slate-600">
+                  <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0 text-amber-600" />
+                  <span>
+                    {t(
+                      lang,
+                      '无法确认（因 /api/health 接口未正常返回，未将其误判为未配置密钥）。',
+                      'Unknown (/api/health did not succeed; not assuming key is missing).'
+                    )}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* 3. Real Model Connectivity Status */}
+            <div className="rounded border border-slate-200 bg-white p-3 space-y-1">
+              <div className="text-[11px] font-medium text-slate-500">
+                {t(lang, '3. Gemini 模型连接状态（基础文本生成）', '3. Gemini Model Connectivity')}
+              </div>
+              {aiDiagnostics.modelState === 'untested' && (
+                <div className="text-slate-500">
+                  {t(lang, '尚未测试（点击右上角「测试 AI 连接」执行真实调用）', 'Not tested yet. Click "Test AI Connection" above.')}
+                </div>
+              )}
+              {aiDiagnostics.modelState === 'testing' && (
+                <div className="flex items-center gap-1.5 font-medium text-indigo-700">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {t(lang, '正在向 Gemini 发送最小连通请求...', 'Sending minimal connectivity check...')}
+                </div>
+              )}
+              {aiDiagnostics.modelState === 'connected' && (
+                <div className="flex items-start gap-1.5 font-medium text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    {t(
+                      lang,
+                      `真实模型连接成功（${aiDiagnostics.modelUsed || aiHealth.model} · ${aiDiagnostics.modelLatencyMs ?? 0}ms）`,
+                      `Connected (${aiDiagnostics.modelUsed || aiHealth.model} · ${aiDiagnostics.modelLatencyMs ?? 0}ms)`
+                    )}
+                  </span>
+                </div>
+              )}
+              {aiDiagnostics.modelState === 'failed' && (
+                <div className="flex items-start gap-1.5 font-medium text-rose-700">
+                  <XCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    {aiDiagnostics.modelErrorCode ? `[${aiDiagnostics.modelErrorCode}] ` : ''}
+                    {aiDiagnostics.modelErrorDetail}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* 4. Google Search Grounding Status */}
+            <div className="rounded border border-slate-200 bg-white p-3 space-y-1">
+              <div className="flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                <Globe className="h-3 w-3" />
+                {t(lang, '4. Google Search 检索状态', '4. Google Search Grounding Status')}
+              </div>
+              {aiDiagnostics.searchState === 'untested' && (
+                <div className="text-slate-500">
+                  {t(lang, '尚未测试（将随「测试 AI 连接」一并检测）', 'Not tested yet (runs with "Test AI Connection").')}
+                </div>
+              )}
+              {aiDiagnostics.searchState === 'testing' && (
+                <div className="flex items-center gap-1.5 font-medium text-indigo-700">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {t(lang, '正在检测 Google Search Grounding 能力...', 'Testing Google Search Grounding...')}
+                </div>
+              )}
+              {aiDiagnostics.searchState === 'available' && (
+                <div className="flex items-start gap-1.5 font-medium text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    {t(
+                      lang,
+                      `联网检索可用（返回 ${aiDiagnostics.searchChunkCount ?? 0} 条公开网页来源）`,
+                      `Available (${aiDiagnostics.searchChunkCount ?? 0} grounded web sources)`
+                    )}
+                  </span>
+                </div>
+              )}
+              {aiDiagnostics.searchState === 'quota_or_permission' && (
+                <div className="flex items-start gap-1.5 font-medium text-amber-700">
+                  <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    {t(
+                      lang,
+                      `基础 AI 对话可用，但联网检索当前受限于配额或权限（${aiDiagnostics.searchErrorDetail || '429/403'}）。Step 2 可手动导入资料继续分析。`,
+                      `Base AI works, but Search Grounding hit quota/permission limits (${aiDiagnostics.searchErrorDetail || '429/403'}).`
+                    )}
+                  </span>
+                </div>
+              )}
+              {aiDiagnostics.searchState === 'unsupported' && (
+                <div className="flex items-start gap-1.5 font-medium text-amber-700">
+                  <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    {t(
+                      lang,
+                      '当前模型或密钥暂不支持 Google Search Grounding（不影响五阶段核心分析）。',
+                      'Google Search Grounding unsupported for current model/key; core 5-stage analysis unaffected.'
+                    )}
+                  </span>
+                </div>
+              )}
+              {aiDiagnostics.searchState === 'error' && (
+                <div className="flex items-start gap-1.5 font-medium text-amber-700">
+                  <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    {aiDiagnostics.searchErrorDetail ||
+                      t(lang, 'Google Search 检索测试未通过', 'Google Search test did not succeed')}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {aiHealth.checkedAt && (
+            <div className="text-[11px] text-slate-400 font-mono-tabular">
+              {t(lang, '最近健康检查：', 'Last health check: ')}
+              {new Date(aiHealth.checkedAt).toLocaleString()}
+              {aiDiagnostics.lastTestedAt &&
+                ` · ${t(lang, '最近连接测试：', 'Last connection test: ')}${new Date(
+                  aiDiagnostics.lastTestedAt
+                ).toLocaleString()}`}
+            </div>
+          )}
         </div>
       </section>
 

@@ -1,22 +1,123 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  FALLBACK_MODEL_ID,
+  MODEL_ID,
+  SECONDARY_FALLBACK_MODEL_ID,
+  isGeminiConfigured,
+  resolveGeminiApiKey,
+  sanitizeDiagnosticText,
+} from './env.js';
 
-export const MODEL_ID = 'gemini-4-hydrogen';
-export const FALLBACK_MODEL_ID = 'gemini-3.1-flash-lite';
+export { FALLBACK_MODEL_ID, MODEL_ID, SECONDARY_FALLBACK_MODEL_ID, isGeminiConfigured };
 
-export function isGeminiConfigured(): boolean {
-  const key = process.env.GEMINI_API_KEY;
-  return Boolean(key && key.trim() !== '' && key !== 'MY_GEMINI_API_KEY');
+export type AiErrorCode =
+  | 'AI_NOT_CONFIGURED'
+  | 'AI_KEY_INVALID'
+  | 'AI_PERMISSION_DENIED'
+  | 'AI_QUOTA_EXCEEDED'
+  | 'AI_MODEL_UNAVAILABLE'
+  | 'AI_INITIALIZATION_FAILED'
+  | 'AI_SEARCH_UNAVAILABLE'
+  | 'AI_NETWORK_ERROR'
+  | 'AI_REQUEST_TIMEOUT'
+  | 'AI_UPSTREAM_ERROR'
+  | 'AI_RESPONSE_PARSE_ERROR'
+  | 'AI_INTERNAL_ERROR';
+
+export class AiClientInitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AiClientInitError';
+  }
 }
 
-export function getAiClient(): GoogleGenAI {
-  return new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
+export class AiSearchGroundingError extends Error {
+  searchStatus: 'unsupported' | 'quota_or_permission' | 'error';
+  constructor(message: string, searchStatus: 'unsupported' | 'quota_or_permission' | 'error' = 'error') {
+    super(message);
+    this.name = 'AiSearchGroundingError';
+    this.searchStatus = searchStatus;
+  }
+}
+
+export class AiResponseParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AiResponseParseError';
+  }
+}
+
+export function inferStageFromAction(action: string): string {
+  switch (action) {
+    case 'parseBriefFromPrompt':
+    case 'generateProjectContext':
+    case 'generateResearchPlan':
+      return 'step1_project_brief';
+    case 'searchResearchSources':
+    case 'evaluateResearchSource':
+    case 'analyzeAudience':
+      return 'step2_audience_insights';
+    case 'deconstructCulturalElements':
+    case 'analyzeTrendMechanism':
+    case 'evaluateTrendTransferability':
+    case 'matchCreativeOpportunities':
+      return 'step3_cultural_trendbridge';
+    case 'assistCreativeDevelopment':
+      return 'step4_creative_studio';
+    case 'validateCreative':
+    case 'simulateAudiencePerspective':
+      return 'step5_creative_validation';
+    case 'generateFinalReport':
+      return 'final_report';
+    case 'testConnection':
+    case 'testSearchGrounding':
+      return 'settings_diagnostics';
+    default:
+      return 'unknown';
+  }
+}
+
+export function getAiClient(requestId = 'internal'): GoogleGenAI {
+  const { apiKey, keySource, configured } = resolveGeminiApiKey();
+  if (!configured || !apiKey) {
+    console.error('[AI_CLIENT_INIT]', {
+      requestId,
+      ok: false,
+      model: MODEL_ID,
+      keySource,
+      errorCode: 'AI_NOT_CONFIGURED',
+    });
+    throw new Error('GEMINI_API_KEY is not configured');
+  }
+
+  try {
+    const client = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
       },
-    },
-  });
+    });
+    console.info('[AI_CLIENT_INIT]', {
+      requestId,
+      ok: true,
+      model: MODEL_ID,
+      keySource,
+    });
+    return client;
+  } catch (err: any) {
+    const safeMsg = sanitizeDiagnosticText(err?.message || 'SDK initialization failed');
+    console.error('[AI_CLIENT_INIT]', {
+      requestId,
+      ok: false,
+      model: MODEL_ID,
+      keySource,
+      errorCode: 'AI_INITIALIZATION_FAILED',
+      detail: safeMsg,
+    });
+    throw new AiClientInitError(safeMsg);
+  }
 }
 
 function getCoreSystemPolicy(lang: 'zh' | 'en'): string {
@@ -37,85 +138,292 @@ function getCoreSystemPolicy(lang: 'zh' | 'en'): string {
   ].join('\n');
 }
 
-function safeJsonParse<T>(raw: string | undefined, fallback: T): T {
+function safeJsonParse<T>(
+  raw: string | undefined,
+  _fallback: T,
+  action = 'unknown',
+  requestId = 'internal'
+): T {
   const trimmed = (raw ?? '').trim();
-  if (!trimmed) return fallback;
+  if (!trimmed) {
+    console.error('[AI_RESPONSE_PARSE]', {
+      requestId,
+      action,
+      hasText: false,
+      jsonParsed: false,
+      validStructure: false,
+      errorCode: 'AI_RESPONSE_PARSE_ERROR',
+    });
+    throw new AiResponseParseError('Model returned an empty response when JSON was expected.');
+  }
   try {
-    return JSON.parse(trimmed) as T;
+    const parsed = JSON.parse(trimmed) as T;
+    console.info('[AI_RESPONSE_PARSE]', {
+      requestId,
+      action,
+      hasText: true,
+      jsonParsed: true,
+      validStructure: parsed !== null && typeof parsed === 'object',
+    });
+    return parsed;
   } catch {
     const cleaned = trimmed
       .replace(/^```json\s*/i, '')
       .replace(/^```\s*/i, '')
       .replace(/```$/i, '')
       .trim();
-    return JSON.parse(cleaned) as T;
+    try {
+      const parsed = JSON.parse(cleaned) as T;
+      console.info('[AI_RESPONSE_PARSE]', {
+        requestId,
+        action,
+        hasText: true,
+        jsonParsed: true,
+        validStructure: parsed !== null && typeof parsed === 'object',
+      });
+      return parsed;
+    } catch (parseErr: any) {
+      console.error('[AI_RESPONSE_PARSE]', {
+        requestId,
+        action,
+        hasText: true,
+        jsonParsed: false,
+        validStructure: false,
+        errorCode: 'AI_RESPONSE_PARSE_ERROR',
+        detail: sanitizeDiagnosticText(parseErr?.message || 'JSON parse failed'),
+      });
+      throw new AiResponseParseError('Model output was not valid JSON.');
+    }
   }
 }
 
-export function formatGeminiError(err: any, lang: 'zh' | 'en'): { status: number; code: string; message: string } {
-  const rawMsg = String(err?.message || 'AI request failed.');
-  let parsedStatus: number | undefined = typeof err?.status === 'number' ? err.status : typeof err?.code === 'number' ? err.code : undefined;
+function extractRawErrorMeta(err: any): { status?: number; statusText?: string; message: string } {
+  const rawMsg = sanitizeDiagnosticText(err?.message || 'AI request failed.');
+  let parsedStatus: number | undefined =
+    typeof err?.status === 'number'
+      ? err.status
+      : typeof err?.code === 'number'
+      ? err.code
+      : undefined;
+  let statusText: string | undefined;
   let parsedMsg = rawMsg;
 
   if (rawMsg.trim().startsWith('{')) {
     try {
       const obj = JSON.parse(rawMsg);
       if (obj?.error?.code) parsedStatus = Number(obj.error.code);
-      if (obj?.error?.message) parsedMsg = String(obj.error.message);
+      if (obj?.error?.status) statusText = String(obj.error.status);
+      if (obj?.error?.message) parsedMsg = sanitizeDiagnosticText(obj.error.message);
     } catch {
       // keep rawMsg
     }
   }
 
-  const status = parsedStatus && parsedStatus >= 400 && parsedStatus < 600 ? parsedStatus : 500;
-  if (status === 403 || rawMsg.includes('PERMISSION_DENIED')) {
-    return {
-      status: 403,
-      code: 'PERMISSION_DENIED',
-      message:
-        lang === 'en'
-          ? 'Gemini API key permission denied. Check GEMINI_API_KEY in server configuration.'
-          : 'Gemini API 密钥权限不足或无效，请检查服务端 GEMINI_API_KEY 配置。',
-    };
-  }
-  if (status === 429 || rawMsg.includes('RESOURCE_EXHAUSTED')) {
-    const quotaHint = parsedMsg && parsedMsg !== rawMsg ? ` (${parsedMsg.slice(0, 140)})` : '';
-    return {
-      status: 429,
-      code: 'RESOURCE_EXHAUSTED',
-      message:
-        lang === 'en'
-          ? `Gemini API quota or rate limit reached (429). Please wait a moment and retry, or check quota/billing in Settings.${quotaHint}`
-          : `Gemini API 额度或每分钟请求频率已达上限 (429)，请稍等十几秒后重试，或检查 API 配额。${quotaHint}`,
-    };
-  }
-  if (status === 503 || rawMsg.includes('UNAVAILABLE') || rawMsg.includes('high demand')) {
-    return {
-      status: 503,
-      code: 'MODEL_UNAVAILABLE',
-      message:
-        lang === 'en'
-          ? `Model (${MODEL_ID}) is temporarily experiencing high demand (503). Please retry in a few seconds.`
-          : `Gemini 模型（${MODEL_ID}）当前处于高峰繁忙状态 (503)，已自动重试仍繁忙，请稍等几秒后点击「重试」。`,
-    };
-  }
-  return { status, code: 'AI_ERROR', message: parsedMsg };
+  return { status: parsedStatus, statusText, message: parsedMsg };
 }
 
-async function withTimeoutAndRetry<T>(fn: (modelId: string) => Promise<T>, timeoutMs = 45000): Promise<T> {
-  const runOnce = (modelId: string) =>
+export function formatGeminiError(
+  err: any,
+  lang: 'zh' | 'en'
+): { status: number; code: AiErrorCode; message: string } {
+  if (err instanceof AiClientInitError) {
+    return {
+      status: 500,
+      code: 'AI_INITIALIZATION_FAILED',
+      message:
+        lang === 'en'
+          ? `Failed to initialize Gemini SDK: ${err.message}`
+          : `Gemini SDK 初始化失败：${err.message}`,
+    };
+  }
+
+  if (err instanceof AiSearchGroundingError) {
+    return {
+      status: err.searchStatus === 'quota_or_permission' ? 429 : 502,
+      code: 'AI_SEARCH_UNAVAILABLE',
+      message: err.message,
+    };
+  }
+
+  if (err instanceof AiResponseParseError) {
+    return {
+      status: 502,
+      code: 'AI_RESPONSE_PARSE_ERROR',
+      message:
+        lang === 'en'
+          ? 'Gemini returned malformed structured output that could not be parsed as JSON. Please retry.'
+          : 'Gemini 返回的结构化 JSON 解析失败，请点击重试。（该问题并非密钥未配置）',
+    };
+  }
+
+  const { status: rawStatus, statusText, message: parsedMsg } = extractRawErrorMeta(err);
+  const combined = `${rawStatus ?? ''} ${statusText ?? ''} ${parsedMsg}`.toLowerCase();
+
+  if (combined.includes('not configured') || combined.includes('missing api key')) {
+    return {
+      status: 503,
+      code: 'AI_NOT_CONFIGURED',
+      message:
+        lang === 'en'
+          ? 'Server GEMINI_API_KEY is not configured.'
+          : '服务端尚未检测到有效的 GEMINI_API_KEY。',
+    };
+  }
+
+  if (
+    rawStatus === 401 ||
+    combined.includes('api_key_invalid') ||
+    combined.includes('api key not valid') ||
+    combined.includes('invalid api key') ||
+    combined.includes('unauthenticated')
+  ) {
+    return {
+      status: 401,
+      code: 'AI_KEY_INVALID',
+      message:
+        lang === 'en'
+          ? 'Gemini API key authentication failed (invalid or revoked key). Verify GEMINI_API_KEY in Google AI Studio and Vercel.'
+          : 'Gemini API 密钥认证失败（密钥无效或已失效）。请在 Google AI Studio 与 Vercel 核对 GEMINI_API_KEY。',
+    };
+  }
+
+  if (
+    rawStatus === 403 ||
+    combined.includes('permission_denied') ||
+    combined.includes('consumer_suspended') ||
+    combined.includes('access_token_scope_insufficient')
+  ) {
+    return {
+      status: 403,
+      code: 'AI_PERMISSION_DENIED',
+      message:
+        lang === 'en'
+          ? `Gemini API permission denied (403). Verify API enablement and project permissions. (${parsedMsg.slice(0, 140)})`
+          : `Gemini API 权限不足 (403)，请检查 Google Cloud 项目权限或 API 启用状态。(${parsedMsg.slice(0, 140)})`,
+    };
+  }
+
+  if (
+    rawStatus === 429 ||
+    combined.includes('resource_exhausted') ||
+    combined.includes('quota') ||
+    combined.includes('rate limit')
+  ) {
+    return {
+      status: 429,
+      code: 'AI_QUOTA_EXCEEDED',
+      message:
+        lang === 'en'
+          ? `Gemini API quota or rate limit reached (429). Please wait and retry or check quota in Google AI Studio. (${parsedMsg.slice(0, 140)})`
+          : `Gemini API 调用额度或每分钟请求频率已达上限 (429)，请稍候重试或检查配额。(${parsedMsg.slice(0, 140)})`,
+    };
+  }
+
+  const attemptedModel = err?.attemptedModel || MODEL_ID;
+
+  if (
+    rawStatus === 404 ||
+    combined.includes('not_found') ||
+    combined.includes('is not found for api version') ||
+    combined.includes('not supported for generatecontent')
+  ) {
+    return {
+      status: 404,
+      code: 'AI_MODEL_UNAVAILABLE',
+      message:
+        lang === 'en'
+          ? `Configured Gemini model (${attemptedModel}) is unavailable or unsupported for this project (404). (${parsedMsg.slice(0, 140)})`
+          : `当前配置的 Gemini 模型（${attemptedModel}）不可用或项目无权访问 (404)。(${parsedMsg.slice(0, 140)})`,
+    };
+  }
+
+  if (rawStatus === 503 || combined.includes('unavailable') || combined.includes('high demand')) {
+    return {
+      status: 503,
+      code: 'AI_MODEL_UNAVAILABLE',
+      message:
+        lang === 'en'
+          ? `Gemini model (${attemptedModel}) is temporarily overloaded (503). Please retry in a few seconds.`
+          : `Gemini 模型（${attemptedModel}）当前处于高峰繁忙状态 (503)，已自动重试与切换备选模型仍繁忙，请稍候点击「重试」。`,
+    };
+  }
+
+  if (combined.includes('timed out') || combined.includes('timeout') || err?.name === 'AbortError') {
+    return {
+      status: 504,
+      code: 'AI_REQUEST_TIMEOUT',
+      message:
+        lang === 'en'
+          ? 'Gemini upstream request timed out. Please retry.'
+          : 'Gemini 上游请求超时，请点击重试。（服务端密钥已配置）',
+    };
+  }
+
+  if (
+    combined.includes('enotfound') ||
+    combined.includes('econnrefused') ||
+    combined.includes('econnreset') ||
+    combined.includes('fetch failed') ||
+    combined.includes('network')
+  ) {
+    return {
+      status: 502,
+      code: 'AI_NETWORK_ERROR',
+      message:
+        lang === 'en'
+          ? `Network error connecting to Gemini API: ${parsedMsg.slice(0, 140)}`
+          : `连接 Gemini 上游服务时发生网络异常：${parsedMsg.slice(0, 140)}`,
+    };
+  }
+
+  if (rawStatus && rawStatus >= 500) {
+    return {
+      status: rawStatus,
+      code: 'AI_UPSTREAM_ERROR',
+      message:
+        lang === 'en'
+          ? `Gemini upstream service error (${rawStatus}): ${parsedMsg.slice(0, 160)}`
+          : `Gemini 上游服务返回异常 (${rawStatus})：${parsedMsg.slice(0, 160)}`,
+    };
+  }
+
+  return {
+    status: rawStatus && rawStatus >= 400 && rawStatus < 600 ? rawStatus : 500,
+    code: 'AI_INTERNAL_ERROR',
+    message: parsedMsg || 'Internal AI execution error.',
+  };
+}
+
+async function withTimeoutAndRetry<T>(
+  fn: (modelId: string, attempt: number) => Promise<T>,
+  options: { action: string; requestId: string; useGoogleSearch?: boolean; timeoutMs?: number }
+): Promise<T> {
+  const { action, requestId, useGoogleSearch = false, timeoutMs = 45000 } = options;
+
+  const runOnce = (modelId: string, attempt: number) =>
     Promise.race([
-      fn(modelId),
+      fn(modelId, attempt),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error('AI request timed out. Please retry.')), timeoutMs)
       ),
     ]);
 
-  const plan = [
-    { model: MODEL_ID, delayBeforeMs: 0 },
-    { model: MODEL_ID, delayBeforeMs: 1200 },
-    { model: FALLBACK_MODEL_ID, delayBeforeMs: 1800 },
-  ];
+  const candidateModels = Array.from(
+    new Set([MODEL_ID, FALLBACK_MODEL_ID, SECONDARY_FALLBACK_MODEL_ID].filter(Boolean))
+  );
+  const plan: Array<{ model: string; delayBeforeMs: number }> = [];
+  candidateModels.forEach((model, idx) => {
+    if (idx === 0) {
+      plan.push({ model, delayBeforeMs: 0 });
+      plan.push({ model, delayBeforeMs: 700 });
+    } else if (idx === candidateModels.length - 1) {
+      plan.push({ model, delayBeforeMs: 400 });
+      plan.push({ model, delayBeforeMs: 900 });
+    } else {
+      plan.push({ model, delayBeforeMs: 400 });
+    }
+  });
+
   let lastErr: any;
 
   for (let attempt = 0; attempt < plan.length; attempt++) {
@@ -123,33 +431,78 @@ async function withTimeoutAndRetry<T>(fn: (modelId: string) => Promise<T>, timeo
     if (delayBeforeMs > 0) {
       await new Promise((r) => setTimeout(r, delayBeforeMs));
     }
+
+    const startedAt = Date.now();
+    console.info('[AI_UPSTREAM_REQUEST]', {
+      requestId,
+      action,
+      model,
+      useGoogleSearch,
+      attempt: attempt + 1,
+    });
+
     try {
-      return await runOnce(model);
+      const res = await runOnce(model, attempt);
+      console.info('[AI_UPSTREAM_RESPONSE]', {
+        requestId,
+        action,
+        model,
+        ok: true,
+        status: 200,
+        durationMs: Date.now() - startedAt,
+      });
+      return res;
     } catch (err: any) {
       lastErr = err;
-      const msg = String(err?.message || '');
-      const status = err?.status || err?.code;
-      if (status === 400 || status === 403) {
+      if (lastErr && typeof lastErr === 'object') {
+        lastErr.attemptedModel = model;
+      }
+      const meta = extractRawErrorMeta(err);
+      const lower = `${meta.status ?? ''} ${meta.statusText ?? ''} ${meta.message}`.toLowerCase();
+
+      console.warn('[AI_UPSTREAM_RESPONSE]', {
+        requestId,
+        action,
+        model,
+        ok: false,
+        status: meta.status || 500,
+        durationMs: Date.now() - startedAt,
+        errorCode: meta.statusText || 'UPSTREAM_ERROR',
+        detail: meta.message.slice(0, 180),
+      });
+
+      const isInvalidKeyOrPerm =
+        meta.status === 400 ||
+        meta.status === 401 ||
+        meta.status === 403 ||
+        lower.includes('api_key_invalid') ||
+        lower.includes('api key not valid') ||
+        lower.includes('permission_denied');
+      if (isInvalidKeyOrPerm) {
         throw err;
       }
-      if (status === 429 || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
-        // Jump straight to fallback model once if currently on primary model
-        if (model === MODEL_ID) {
-          attempt = plan.length - 2; // next iteration runs FALLBACK_MODEL_ID
-          continue;
-        }
+
+      const canFallback =
+        meta.status === 404 ||
+        meta.status === 429 ||
+        meta.status === 503 ||
+        meta.status === 500 ||
+        lower.includes('not_found') ||
+        lower.includes('resource_exhausted') ||
+        lower.includes('unavailable') ||
+        lower.includes('high demand') ||
+        lower.includes('timed out');
+
+      if (!canFallback || attempt === plan.length - 1) {
         throw err;
       }
-      const isTransient =
-        status === 503 ||
-        status === 500 ||
-        msg.includes('503') ||
-        msg.includes('500') ||
-        msg.includes('UNAVAILABLE') ||
-        msg.includes('high demand') ||
-        msg.includes('timed out');
-      if (!isTransient || attempt === plan.length - 1) {
-        throw err;
+
+      // On 404/429 for primary model, skip second retry on same model and move straight to next model
+      if (
+        (meta.status === 404 || meta.status === 429 || lower.includes('not_found') || lower.includes('resource_exhausted')) &&
+        plan[attempt + 1]?.model === model
+      ) {
+        attempt += 1;
       }
     }
   }
@@ -166,10 +519,105 @@ const VALID_MARKET_IDS = [
 export async function runAiModule(
   action: string,
   payload: Record<string, any>,
-  lang: 'zh' | 'en'
+  lang: 'zh' | 'en',
+  requestId = `ai-${Date.now().toString(36)}`
 ): Promise<any> {
-  const ai = getAiClient();
+  const ai = getAiClient(requestId);
   const systemInstruction = getCoreSystemPolicy(lang);
+
+  // Diagnostic 1: Minimal basic text generation test (no Search Grounding, no JSON schema)
+  if (action === 'testConnection') {
+    const startedAt = Date.now();
+    let modelUsed = MODEL_ID;
+    const response = await withTimeoutAndRetry(
+      async (modelId) => {
+        modelUsed = modelId;
+        return ai.models.generateContent({
+          model: modelId,
+          contents: 'Reply with exactly: CultureLens AI connection successful.',
+        });
+      },
+      { action, requestId, useGoogleSearch: false, timeoutMs: 25000 }
+    );
+    const reply = (response.text ?? '').trim();
+    console.info('[AI_RESPONSE_PARSE]', {
+      requestId,
+      action,
+      hasText: Boolean(reply),
+      jsonParsed: true,
+      validStructure: Boolean(reply),
+    });
+    return {
+      connected: true,
+      reply: reply || 'CultureLens AI connection successful.',
+      modelUsed,
+      latencyMs: Date.now() - startedAt,
+    };
+  }
+
+  // Diagnostic 2: Separate Google Search Grounding capability test
+  if (action === 'testSearchGrounding') {
+    let modelUsed = MODEL_ID;
+    try {
+      const response = await withTimeoutAndRetry(
+        async (modelId) => {
+          modelUsed = modelId;
+          return ai.models.generateContent({
+            model: modelId,
+            contents: 'Find 2 recent public articles on global cross-cultural consumer trends.',
+            config: {
+              tools: [{ googleSearch: {} }],
+            },
+          });
+        },
+        { action, requestId, useGoogleSearch: true, timeoutMs: 30000 }
+      );
+      const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+      const webChunks = rawChunks
+        .map((c: any) => c?.web)
+        .filter((w: any) => w && typeof w.uri === 'string' && w.uri.startsWith('http'));
+      console.info('[AI_SEARCH_GROUNDING]', {
+        requestId,
+        enabled: true,
+        ok: true,
+        chunkCount: webChunks.length,
+        verifiedSourceCount: webChunks.length,
+      });
+      return {
+        searchAvailable: true,
+        status: 'available',
+        chunkCount: webChunks.length,
+        sampleTitle: webChunks[0]?.title || webChunks[0]?.uri || '',
+        modelUsed,
+      };
+    } catch (err: any) {
+      const formatted = formatGeminiError(err, lang);
+      const lower = formatted.message.toLowerCase();
+      const status: 'unsupported' | 'quota_or_permission' | 'error' =
+        formatted.code === 'AI_QUOTA_EXCEEDED' || formatted.code === 'AI_PERMISSION_DENIED'
+          ? 'quota_or_permission'
+          : lower.includes('not supported') || lower.includes('search') && formatted.status === 400
+          ? 'unsupported'
+          : 'error';
+      console.warn('[AI_SEARCH_GROUNDING]', {
+        requestId,
+        enabled: true,
+        ok: false,
+        chunkCount: 0,
+        verifiedSourceCount: 0,
+        errorCode: formatted.code,
+        searchStatus: status,
+      });
+      return {
+        searchAvailable: false,
+        status,
+        chunkCount: 0,
+        modelUsed,
+        errorCode: formatted.code,
+        detail: formatted.message,
+      };
+    }
+  }
 
   // 0A. Parse natural-language homepage prompt into structured Project Brief
   if (action === 'parseBriefFromPrompt') {
@@ -179,9 +627,10 @@ export async function runAiModule(
       throw new Error('Communication prompt is required.');
     }
 
-    return withTimeoutAndRetry(async (modelId) => {
-      const response = await ai.models.generateContent({
-        model: modelId,
+    return withTimeoutAndRetry(
+      async (modelId) => {
+        const response = await ai.models.generateContent({
+          model: modelId,
         contents: [
           `Parse the user's cross-cultural communication request into a structured Project Brief.`,
           `Allowed market IDs from catalog: ${VALID_MARKET_IDS.join(', ')}.`,
@@ -255,8 +704,10 @@ export async function runAiModule(
           },
         },
       });
-      return safeJsonParse(response.text, {});
-    });
+      return safeJsonParse(response.text, {}, action, requestId);
+      },
+      { action, requestId }
+    );
   }
 
   // 0B. Google Search Grounding for Step 2 Research Library
@@ -265,41 +716,80 @@ export async function runAiModule(
     const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
     const targetMarkets = Array.isArray(payload.targetMarkets) ? payload.targetMarkets : [];
 
-    return withTimeoutAndRetry(async (modelId) => {
-      const searchPrompt = [
-        `You are a cross-cultural research assistant executing web research using Google Search for the project "${theme}".`,
-        `Target Markets: ${targetMarkets.map((m: any) => `${m.labelEn} (${m.labelZh}, id=${m.id}, lang=${m.language})`).join('; ')}.`,
-        `Research Tasks & Queries to investigate:\n${tasks
-          .slice(0, 6)
-          .map(
-            (tk: any, idx: number) =>
-              `${idx + 1}. [marketId=${tk.marketId}] ${tk.title} — Purpose: ${tk.purpose}. Suggested queries: ${(tk.searchKeywords || [])
-                .map((k: any) => k.query)
-                .join(', ')}`
-          )
-          .join('\n')}`,
-        `INSTRUCTIONS:`,
-        `- Use Google Search to find real, publicly accessible articles, reports, cultural analyses, news, or public forum discussions relevant to these tasks.`,
-        `- Summarize the key findings you directly observed from the search results for each target market, noting publication/platform context, relevance to the project, and sample limitations.`,
-        `- NEVER invent URLs, comments, or statistics not present in the search results. If closed social platforms (e.g., TikTok/Douyin/Xiaohongshu private comment threads) are not directly readable via web search, clearly state that limitation so the strategist can import screenshots or comment transcripts manually.`,
-        `- Format your text response with clear headings per finding.`,
-      ].join('\n\n');
+    return withTimeoutAndRetry(
+      async (modelId) => {
+        const searchPrompt = [
+          `You are a cross-cultural research assistant executing web research using Google Search for the project "${theme}".`,
+          `Target Markets: ${targetMarkets.map((m: any) => `${m.labelEn} (${m.labelZh}, id=${m.id}, lang=${m.language})`).join('; ')}.`,
+          `Research Tasks & Queries to investigate:\n${tasks
+            .slice(0, 6)
+            .map(
+              (tk: any, idx: number) =>
+                `${idx + 1}. [marketId=${tk.marketId}] ${tk.title} — Purpose: ${tk.purpose}. Suggested queries: ${(tk.searchKeywords || [])
+                  .map((k: any) => k.query)
+                  .join(', ')}`
+            )
+            .join('\n')}`,
+          `INSTRUCTIONS:`,
+          `- Use Google Search to find real, publicly accessible articles, reports, cultural analyses, news, or public forum discussions relevant to these tasks.`,
+          `- Summarize the key findings you directly observed from the search results for each target market, noting publication/platform context, relevance to the project, and sample limitations.`,
+          `- NEVER invent URLs, comments, or statistics not present in the search results. If closed social platforms (e.g., TikTok/Douyin/Xiaohongshu private comment threads) are not directly readable via web search, clearly state that limitation so the strategist can import screenshots or comment transcripts manually.`,
+          `- Format your text response with clear headings per finding.`,
+        ].join('\n\n');
 
-      const searchResponse = await ai.models.generateContent({
-        model: modelId,
-        contents: searchPrompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-        },
-      });
+        let searchResponse: any;
+        try {
+          searchResponse = await ai.models.generateContent({
+            model: modelId,
+            contents: searchPrompt,
+            config: {
+              tools: [{ googleSearch: {} }],
+            },
+          });
+        } catch (searchErr: any) {
+          const formatted = formatGeminiError(searchErr, lang);
+          // Propagate invalid key / auth failure directly so it is not masked as search-only
+          if (formatted.code === 'AI_KEY_INVALID' || formatted.code === 'AI_NOT_CONFIGURED') {
+            throw searchErr;
+          }
+          const searchStatus: 'unsupported' | 'quota_or_permission' | 'error' =
+            formatted.code === 'AI_QUOTA_EXCEEDED' || formatted.code === 'AI_PERMISSION_DENIED'
+              ? 'quota_or_permission'
+              : formatted.code === 'AI_MODEL_UNAVAILABLE'
+              ? 'unsupported'
+              : 'error';
+          console.warn('[AI_SEARCH_GROUNDING]', {
+            requestId,
+            enabled: true,
+            ok: false,
+            chunkCount: 0,
+            verifiedSourceCount: 0,
+            errorCode: formatted.code,
+            searchStatus,
+          });
+          throw new AiSearchGroundingError(
+            lang === 'zh'
+              ? `Google Search 实时联网检索暂不可用（${formatted.code}：${formatted.message}）。您仍可通过上方「抓取网页摘要」或手动导入资料，再执行基于用户资料的受众分析。`
+              : `Google Search Grounding unavailable (${formatted.code}: ${formatted.message}). You can still import URLs or paste sources manually and run AI analysis.`,
+            searchStatus
+          );
+        }
 
-      const groundedText = searchResponse.text ?? '';
-      const rawChunks =
-        searchResponse.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-      const webChunks = rawChunks
-        .map((c: any) => c?.web)
-        .filter((w: any) => w && typeof w.uri === 'string' && w.uri.startsWith('http'))
-        .slice(0, 12);
+        const groundedText = searchResponse.text ?? '';
+        const rawChunks =
+          searchResponse.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+        const webChunks = rawChunks
+          .map((c: any) => c?.web)
+          .filter((w: any) => w && typeof w.uri === 'string' && w.uri.startsWith('http'))
+          .slice(0, 12);
+
+        console.info('[AI_SEARCH_GROUNDING]', {
+          requestId,
+          enabled: true,
+          ok: true,
+          chunkCount: rawChunks.length,
+          verifiedSourceCount: webChunks.length,
+        });
 
       // Structure ONLY verified groundingChunks + groundedText into ResearchSource candidates
       const structuringPrompt = [
@@ -362,7 +852,9 @@ export async function runAiModule(
 
       const parsed = safeJsonParse<{ sources: any[]; platformAccessNotice: string }>(
         structured.text,
-        { sources: [], platformAccessNotice: '' }
+        { sources: [], platformAccessNotice: '' },
+        action,
+        requestId
       );
 
       // Enforce URL whitelist against actual groundingChunks so zero fabricated URLs can ever slip through
@@ -415,13 +907,16 @@ export async function runAiModule(
             ? '以上链接均来自真实 Google Search Grounding 检索结果；若涉及封闭社媒评论区，请手动复制或上传截图补充。'
             : 'All links above come directly from Google Search Grounding. Import closed social platform comments manually.'),
       };
-    }, 55000);
+      },
+      { action, requestId, useGoogleSearch: true, timeoutMs: 55000 }
+    );
   }
 
   if (action === 'generateProjectContext') {
-    return withTimeoutAndRetry(async (modelId) => {
-      const response = await ai.models.generateContent({
-        model: modelId,
+    return withTimeoutAndRetry(
+      async (modelId) => {
+        const response = await ai.models.generateContent({
+          model: modelId,
         contents: `Analyze this communication project brief and produce structured project context:\n${JSON.stringify(payload, null, 2)}`,
         config: {
           systemInstruction,
@@ -478,14 +973,17 @@ export async function runAiModule(
           },
         },
       });
-      return safeJsonParse(response.text, {});
-    });
+        return safeJsonParse(response.text, {}, action, requestId);
+      },
+      { action, requestId }
+    );
   }
 
   if (action === 'generateResearchPlan') {
-    return withTimeoutAndRetry(async (modelId) => {
-      const response = await ai.models.generateContent({
-        model: modelId,
+    return withTimeoutAndRetry(
+      async (modelId) => {
+        const response = await ai.models.generateContent({
+          model: modelId,
         contents: `Generate an actionable, market-specific Research Plan (4-8 tasks covering all selected target markets) based on this project brief and context. Generate searchKeywords in the target market's local language along with a concise Chinese explanation (zhExplanation):\n${JSON.stringify(payload, null, 2)}`,
         config: {
           systemInstruction,
@@ -536,14 +1034,17 @@ export async function runAiModule(
           },
         },
       });
-      return safeJsonParse(response.text, { tasks: [] });
-    });
+        return safeJsonParse(response.text, { tasks: [] }, action, requestId);
+      },
+      { action, requestId }
+    );
   }
 
   if (action === 'evaluateResearchSource') {
-    return withTimeoutAndRetry(async (modelId) => {
-      const response = await ai.models.generateContent({
-        model: modelId,
+    return withTimeoutAndRetry(
+      async (modelId) => {
+        const response = await ai.models.generateContent({
+          model: modelId,
         contents: `Screen and evaluate this research source objectively for the project. Do NOT automatically exclude sources merely because they contradict user expectations; evaluate sample bias, timeliness, quality, and duplication honestly:\n${JSON.stringify(payload, null, 2)}`,
         config: {
           systemInstruction,
@@ -571,14 +1072,17 @@ export async function runAiModule(
           },
         },
       });
-      return safeJsonParse(response.text, {});
-    });
+        return safeJsonParse(response.text, {}, action, requestId);
+      },
+      { action, requestId }
+    );
   }
 
   if (action === 'analyzeAudience') {
-    return withTimeoutAndRetry(async (modelId) => {
-      const response = await ai.models.generateContent({
-        model: modelId,
+    return withTimeoutAndRetry(
+      async (modelId) => {
+        const response = await ai.models.generateContent({
+          model: modelId,
         contents: `Synthesize structured Audience Insights across the 6 required categories ("awareness", "gaps", "triggers", "sentiment", "barriers", "consumption") for the target market(s), strictly grounded in the provided included research sources. Cite actual source IDs and verbatim quotes only from the provided sources. If evidence for a category or market is sparse, mark evidenceStatus as "hypothesis" or "insufficient":\n${JSON.stringify(payload, null, 2)}`,
         config: {
           systemInstruction,
@@ -631,14 +1135,17 @@ export async function runAiModule(
           },
         },
       });
-      return safeJsonParse(response.text, { insights: [] });
-    });
+        return safeJsonParse(response.text, { insights: [] }, action, requestId);
+      },
+      { action, requestId }
+    );
   }
 
   if (action === 'deconstructCulturalElements') {
-    return withTimeoutAndRetry(async (modelId) => {
-      const response = await ai.models.generateContent({
-        model: modelId,
+    return withTimeoutAndRetry(
+      async (modelId) => {
+        const response = await ai.models.generateContent({
+          model: modelId,
         contents: `Deconstruct the communication subject into 5-8 distinct content/cultural elements for the specified target market, positioning each qualitatively (low/medium/high) on Audience Familiarity (familiarityPos 10-90) and Content Novelty (noveltyPos 10-90) for the Cultural Opportunity Matrix:\n${JSON.stringify(payload, null, 2)}`,
         config: {
           systemInstruction,
@@ -689,14 +1196,17 @@ export async function runAiModule(
           },
         },
       });
-      return safeJsonParse(response.text, { elements: [] });
-    });
+        return safeJsonParse(response.text, { elements: [] }, action, requestId);
+      },
+      { action, requestId }
+    );
   }
 
   if (action === 'analyzeTrendMechanism' || action === 'evaluateTrendTransferability') {
-    return withTimeoutAndRetry(async (modelId) => {
-      const response = await ai.models.generateContent({
-        model: modelId,
+    return withTimeoutAndRetry(
+      async (modelId) => {
+        const response = await ai.models.generateContent({
+          model: modelId,
         contents: `Deconstruct this trend reference case into its 10-part viral mechanism and evaluate cross-market transferability for each requested target market. Clearly distinguish explanatory hypotheses from verified causal proof, and never invent engagement numbers:\n${JSON.stringify(payload, null, 2)}`,
         config: {
           systemInstruction,
@@ -766,14 +1276,17 @@ export async function runAiModule(
           },
         },
       });
-      return safeJsonParse(response.text, {});
-    });
+        return safeJsonParse(response.text, {}, action, requestId);
+      },
+      { action, requestId }
+    );
   }
 
   if (action === 'matchCreativeOpportunities') {
-    return withTimeoutAndRetry(async (modelId) => {
-      const response = await ai.models.generateContent({
-        model: modelId,
+    return withTimeoutAndRetry(
+      async (modelId) => {
+        const response = await ai.models.generateContent({
+          model: modelId,
         contents: `Apply the CultureLens methodology: Subject Element × Audience Insight × Transferable Viral Mechanism = Communication Opportunity. Generate 3-5 directional creative opportunities (NOT full scripts) grounded strictly in the provided elements, insights, and trendCases for this specific project. If trendCases array is empty, set missingTrendReference: true and clearly note the gap:\n${JSON.stringify(payload, null, 2)}`,
         config: {
           systemInstruction,
@@ -818,14 +1331,17 @@ export async function runAiModule(
           },
         },
       });
-      return safeJsonParse(response.text, { opportunities: [] });
-    });
+        return safeJsonParse(response.text, { opportunities: [] }, action, requestId);
+      },
+      { action, requestId }
+    );
   }
 
   if (action === 'assistCreativeDevelopment') {
-    return withTimeoutAndRetry(async (modelId) => {
-      const response = await ai.models.generateContent({
-        model: modelId,
+    return withTimeoutAndRetry(
+      async (modelId) => {
+        const response = await ai.models.generateContent({
+          model: modelId,
         contents: `Provide collaborative creative assistance for the user's current creative draft without overwriting their core direction. Answer their specific request, assess goal alignment against the project research, suggest missing research assets from the pool, and offer optional hooks/titles/localized drafts:\n${JSON.stringify(payload, null, 2)}`,
         config: {
           systemInstruction,
@@ -851,14 +1367,17 @@ export async function runAiModule(
           },
         },
       });
-      return safeJsonParse(response.text, {});
-    });
+        return safeJsonParse(response.text, {}, action, requestId);
+      },
+      { action, requestId }
+    );
   }
 
   if (action === 'validateCreative' || action === 'simulateAudiencePerspective') {
-    return withTimeoutAndRetry(async (modelId) => {
-      const response = await ai.models.generateContent({
-        model: modelId,
+    return withTimeoutAndRetry(
+      async (modelId) => {
+        const response = await ai.models.generateContent({
+          model: modelId,
         contents: `Validate the user's Creative Concept against the project's Brief, Audience Insights, Cultural Matrix, TrendBridge Transferability, and Research Evidence across all 9 dimensions ("goal_alignment", "audience_relevance", "cultural_accessibility", "novelty_familiarity", "trend_transferability", "platform_fit", "factual_accuracy", "communication_risks", "production_feasibility"). Use qualitative status values ONLY ("aligned", "needs_optimization", "risk", "insufficient_evidence", "not_applicable"). Also simulate 3-4 Audience Perspectives explicitly framed as AI-simulated perspective tests (NOT real user interviews), and provide a crossMarketSummary:\n${JSON.stringify(payload, null, 2)}`,
         config: {
           systemInstruction,
@@ -970,14 +1489,17 @@ export async function runAiModule(
           },
         },
       });
-      return safeJsonParse(response.text, {});
-    }, 55000);
+        return safeJsonParse(response.text, {}, action, requestId);
+      },
+      { action, requestId, timeoutMs: 55000 }
+    );
   }
 
   if (action === 'generateFinalReport') {
-    return withTimeoutAndRetry(async (modelId) => {
-      const response = await ai.models.generateContent({
-        model: modelId,
+    return withTimeoutAndRetry(
+      async (modelId) => {
+        const response = await ai.models.generateContent({
+          model: modelId,
         contents: `Write a crisp executive synthesis note summarizing this cross-cultural communication project, explicitly distinguishing human creative decisions, AI analytical assistance, real evidence, and unresolved verification questions:\n${JSON.stringify(payload, null, 2)}`,
         config: {
           systemInstruction,
@@ -991,8 +1513,10 @@ export async function runAiModule(
           },
         },
       });
-      return safeJsonParse(response.text, { executiveNote: '' });
-    });
+      return safeJsonParse(response.text, { executiveNote: '' }, action, requestId);
+    },
+    { action, requestId }
+  );
   }
 
   throw new Error(`Unsupported AI action: ${action}`);
@@ -1005,14 +1529,25 @@ export async function fetchPublicUrlText(url: string): Promise<{ ok: boolean; st
       return { ok: false, status: 400, error: 'Only HTTP/HTTPS URLs are supported.' };
     }
     const host = parsed.hostname.toLowerCase();
-    if (
+    const isPrivateV4 =
       host === 'localhost' ||
+      host === '0.0.0.0' ||
       host.startsWith('127.') ||
       host.startsWith('10.') ||
+      host.startsWith('169.254.') ||
       host.startsWith('192.168.') ||
-      host === '::1'
-    ) {
-      return { ok: false, status: 400, error: 'Private network URLs are not allowed.' };
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+    const isPrivateV6 =
+      host === '::1' ||
+      host === '[::1]' ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe80:') ||
+      host.startsWith('[fc') ||
+      host.startsWith('[fd') ||
+      host.startsWith('[fe80:');
+    if (isPrivateV4 || isPrivateV6 || host.endsWith('.local') || host.endsWith('.internal')) {
+      return { ok: false, status: 400, error: 'Private or internal network URLs are not allowed.' };
     }
 
     const controller = new AbortController();
